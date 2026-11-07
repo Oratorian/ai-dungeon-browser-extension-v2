@@ -1096,9 +1096,9 @@
   .stage-slot.resize-selected { z-index: 2; }
   .stage-slot.dragging { z-index: 3; }
   .dragging .arrange-handle { cursor: grabbing; }
-  .portrait-resize-handle, .portrait-reset { position: absolute; z-index: 4; bottom: calc(var(--portrait-bottom) + var(--portrait-height) - 28px); width: 28px; height: 28px; padding: 0; border-radius: 6px; font-size: 20px; line-height: 1; opacity: 0; pointer-events: auto; touch-action: none; user-select: none; }
-  .portrait-resize-handle { right: 0; cursor: ns-resize; border-color: #f8ae2c; }
-  .portrait-reset { left: 0; }
+  .portrait-resize-handle, .portrait-reset { position: absolute; z-index: 4; right: 0; width: 28px; height: 28px; padding: 0; border-radius: 6px; font-size: 20px; line-height: 1; opacity: 0; pointer-events: auto; touch-action: none; user-select: none; }
+  .portrait-resize-handle { bottom: clamp(32px, calc(var(--portrait-bottom) + var(--portrait-height) - 28px), calc(100% - 28px)); cursor: ns-resize; border-color: #f8ae2c; }
+  .portrait-reset { bottom: clamp(0px, calc(var(--portrait-bottom) + var(--portrait-height) - 60px), calc(100% - 60px)); }
   .stage-slot:hover .portrait-resize-handle, .stage-slot:hover .portrait-reset, .stage-slot:has(:focus-visible) .portrait-resize-handle, .stage-slot:has(:focus-visible) .portrait-reset, .resize-selected .portrait-resize-handle, .resize-selected .portrait-reset { opacity: 1; }
   .reader-panels { position: relative; z-index: 2; margin-top: auto; display: grid; grid-template-columns: clamp(160px, 18vw, 220px) minmax(0, 1fr) min(320px, 30vw); gap: 16px; width: 100%; max-height: 55%; flex-shrink: 0; }
   .reading-shade { position: absolute; z-index: 1; bottom: 0; left: 0; width: 100%; height: calc(var(--reader-height) + var(--bottom-inset) + 80px); background: linear-gradient(to bottom, transparent, #080d12e8 90px, #080d12f5); pointer-events: none; }
