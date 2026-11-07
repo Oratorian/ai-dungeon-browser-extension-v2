@@ -72,3 +72,89 @@ it("keeps small width-limited groups out of the reading bar without lifting desk
   const desktop = expectFit(1856, 990, [0.42, 0.57, 0.78, 1.12]);
   expect(desktop.every(picture => picture.bottom === 0)).toBe(true);
 });
+
+it("keeps manual heights independent of how many characters join the cast", () => {
+  const pair = layoutNovelPortraits(1200, 700, [0.5, 0.75], [60]);
+  const crowd = layoutNovelPortraits(1200, 700, [0.5, 0.75, 0.6, 0.8, 0.55], [60]);
+  expect(pair[0]!.height).toBe(420);
+  expect(crowd[0]!.height).toBe(420);
+  expect(pair[0]!.width).toBe(210);
+  expect(crowd[0]!.width).toBe(210);
+});
+
+it("retains automatic heights for actors without an override", () => {
+  const ratios = [0.5, 0.75, 0.6, 0.8, 0.55];
+  const automatic = layoutNovelPortraits(1200, 700, ratios);
+  const resized = layoutNovelPortraits(1200, 700, ratios, [90]);
+  expect(resized[0]!.height).toBe(630);
+  for (let index = 1; index < ratios.length; index++) {
+    expect(resized[index]!.height).toBe(automatic[index]!.height);
+    expect(resized[index]!.width).toBe(automatic[index]!.width);
+  }
+});
+
+it("caps an oversized wide picture to the available width while preserving its proportions", () => {
+  const [picture] = layoutNovelPortraits(600, 800, [4], [100]);
+  expect(picture!.width).toBe(576);
+  expect(picture!.height).toBe(144);
+  expect(picture!.left).toBe(12);
+  expect(picture!.bottom).toBe(256);
+});
+
+it("allows intentional manual overlap without reversing actor centers or clipping", () => {
+  const placements = layoutNovelPortraits(1200, 700, [2, 2, 2, 2], [100, undefined, undefined, 100]);
+  expect(placements[0]!.width).toBe(1176);
+  expect(placements[3]!.width).toBe(1176);
+  expect(placements.every(picture => picture.left + picture.width / 2 === 600)).toBe(true);
+  expect(placements.every(picture => picture.left >= 12 && picture.left + picture.width <= 1188)).toBe(true);
+  expect(placements[0]!.left + placements[0]!.width).toBeGreaterThan(placements[1]!.left);
+});
+
+it("keeps the original automatic centers when manual widths fit there", () => {
+  const automatic = layoutNovelPortraits(1800, 700, [0.5, 0.5, 0.5]);
+  const resized = layoutNovelPortraits(1800, 700, [0.5, 0.5, 0.5], [50]);
+  for (const index of automatic.keys()) {
+    expect(resized[index]!.left + resized[index]!.width / 2)
+      .toBeCloseTo(automatic[index]!.left + automatic[index]!.width / 2);
+  }
+});
+
+it("fits mixed manual sizes and aspects across crowded narrow and large stages", () => {
+  const ratios = [0.42, 2, 0.57, 1.12, 0.62, 0.7, 3, 0.9];
+  const sizes = [100, undefined, 65, 10, undefined, 90, 100, 30];
+  for (const [width, height] of [[366, 480], [1302, 710], [1856, 990], [3776, 2000]]) {
+    const placements = layoutNovelPortraits(width!, height!, ratios, sizes);
+    let previousCenter = -Infinity;
+    for (const [index, picture] of placements.entries()) {
+      expect(picture.left).toBeGreaterThanOrEqual(0);
+      expect(picture.left + picture.width).toBeLessThanOrEqual(width! + 0.00001);
+      expect(picture.bottom).toBe(placements[0]!.bottom);
+      expect(picture.bottom + picture.height).toBeLessThanOrEqual(height! + 0.00001);
+      expect(picture.height).toBeGreaterThan(0);
+      expect(picture.width / picture.height).toBeCloseTo(ratios[index]!);
+      const center = picture.left + picture.width / 2;
+      expect(center + 0.00001).toBeGreaterThanOrEqual(previousCenter);
+      previousCenter = center;
+    }
+  }
+});
+
+it("leaves automatic behavior unchanged when override entries are absent or invalid", () => {
+  const ratios = [0.5, 0.75, 0.6, 0.8, 0.55, 0.9];
+  const automatic = layoutNovelPortraits(1200, 700, ratios);
+  expect(layoutNovelPortraits(1200, 700, ratios, [])).toEqual(automatic);
+  expect(layoutNovelPortraits(1200, 700, ratios, [undefined, 9, 101, NaN, Infinity, -1])).toEqual(automatic);
+  expect(layoutNovelPortraits(1200, 700, [0.5], [undefined, 100])).toEqual(layoutNovelPortraits(1200, 700, [0.5]));
+});
+
+it("uses stage percentages for manual sizes and preserves frozen inputs", () => {
+  const ratios = Object.freeze([0.5, 0.75]);
+  const sizes = Object.freeze([50, 25]);
+  const small = layoutNovelPortraits(1800, 400, ratios, sizes);
+  const tall = layoutNovelPortraits(1800, 800, ratios, sizes);
+  expect(small.map(picture => picture.height)).toEqual([200, 100]);
+  expect(tall.map(picture => picture.height)).toEqual([400, 200]);
+  expect(small.every(picture => picture.bottom === 0)).toBe(true);
+  expect(ratios).toEqual([0.5, 0.75]);
+  expect(sizes).toEqual([50, 25]);
+});
