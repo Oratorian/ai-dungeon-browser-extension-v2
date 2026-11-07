@@ -21,6 +21,7 @@
   import { readNovelPassages } from "@/rendering/novel_dom";
   import { createNovelStageTracker, novelStageOrder } from "@/rendering/novel_stage";
   import { layoutNovelPortraits } from "@/rendering/novel_layout";
+  import { readNovelPortraitOrder, orderedNovelPortraitIds, moveNovelPortrait } from "@/rendering/novel_arrangement";
   import { novelSpeakers } from "@/rendering/novel_speaker";
   import { vnCardError, syncVnCard } from "@/aid/vn_card_sync";
   import { createNovelLocationTracker, retainedLocationSeed, type NovelLocation } from "@/rendering/novel_location";
@@ -99,6 +100,105 @@
   }
   function closePortraitPicker() {
     portraitMenu = null; portraitButton?.focus();
+  }
+  let arranging = $state(false);
+  let arrangementOrder = $state<string[]>([]);
+  let arrangementLoaded = $state(false);
+  let arrangementMessage = $state("");
+  let arrangeButton: HTMLButtonElement | undefined = $state();
+  let dragHandle: HTMLButtonElement | undefined;
+  let portraitDrag = $state<{ id: string; pointer: number; startX: number; offset: number; center: number; target: number } | null>(null);
+  let arrangementSave: Promise<unknown> = Promise.resolve();
+  let arrangementRevision = 0;
+  const arrangementStoreKey = $derived($playedAdventureId ? `vn-arrangement:${$playedAdventureId}:${$selected ?? "native"}` : "");
+  $effect(() => {
+    const key = arrangementStoreKey;
+    untrack(() => {
+      cancelPortraitDrag(); arranging = false; arrangementOrder = []; arrangementLoaded = false; arrangementMessage = "";
+    });
+    let disposed = false;
+    if (key) void arrangementSave.then(() => chrome.storage.local.get(key)).then(saved => {
+      if (!disposed) arrangementOrder = readNovelPortraitOrder(saved[key]);
+    }).catch(() => {}).finally(() => { if (!disposed) arrangementLoaded = true; });
+    return () => { disposed = true; };
+  });
+  function saveArrangement() {
+    const key = arrangementStoreKey;
+    if (!key) return;
+    const order = $state.snapshot(arrangementOrder);
+    const revision = ++arrangementRevision;
+    // Keep quick keyboard moves in order, even if a storage write is slow.
+    arrangementSave = arrangementSave.catch(() => {}).then(() => chrome.storage.local.set({ [key]: order })).catch(() => {
+      if (arrangementStoreKey === key && arrangementRevision === revision) arrangementMessage = "Your order changed, but couldn't be saved. Please try again.";
+    });
+  }
+  async function toggleArrangement() {
+    if (arranging) { closeArrangement(); return; }
+    arranging = true; arrangementMessage = "";
+    portraitMenu = null; settingsOpen = false; locationMenuOpen = false; jumpOpen = false; autoMenuOpen = false;
+    await tick(); scene?.querySelector<HTMLButtonElement>(".arrange-handle")?.focus();
+  }
+  function closeArrangement() {
+    cancelPortraitDrag(); arranging = false; arrangeButton?.focus();
+  }
+  function resetArrangement() {
+    cancelPortraitDrag(); arrangementOrder = []; saveArrangement();
+    arrangementMessage = "Automatic positions restored.";
+  }
+  async function movePortrait(id: string, target: number, handle?: HTMLButtonElement) {
+    const ids = visibleStage.map(({ character }) => character.id);
+    if (ids.indexOf(id) === target) return;
+    arrangementOrder = moveNovelPortrait(arrangementOrder, ids, id, target);
+    saveArrangement();
+    const name = characters.find(character => character.id === id)?.name ?? "Character";
+    arrangementMessage = `${name} moved to position ${target + 1} of ${ids.length}.`;
+    // Moving a keyed DOM block can drop focus. Keep repeated arrow keys on
+    // the same actor, and return pointer users to their moved handle as well.
+    await tick();
+    if (arranging && active && handle?.isConnected) handle.focus({ preventScroll: true });
+  }
+  function startPortraitDrag(event: PointerEvent, id: string) {
+    if (!arranging || !arrangementLoaded || portraitDrag || event.button !== 0 || visibleStage.length < 2) return;
+    const position = visibleStage.findIndex(({ character }) => character.id === id);
+    const placement = portraitLayout[position];
+    if (!placement) return;
+    event.preventDefault(); event.stopPropagation();
+    dragHandle = event.currentTarget as HTMLButtonElement;
+    dragHandle.focus({ preventScroll: true }); dragHandle.setPointerCapture(event.pointerId);
+    portraitDrag = { id, pointer: event.pointerId, startX: event.clientX, offset: 0,
+      center: placement.left + placement.width / 2, target: position };
+  }
+  function dragPortrait(event: PointerEvent) {
+    const drag = portraitDrag;
+    if (!drag || event.pointerId !== drag.pointer) return;
+    const offset = event.clientX - drag.startX;
+    const center = drag.center + offset;
+    const target = portraitLayout.reduce((nearest, placement, position) =>
+      Math.abs(placement.left + placement.width / 2 - center) < Math.abs(portraitLayout[nearest]!.left + portraitLayout[nearest]!.width / 2 - center)
+        ? position : nearest, 0);
+    portraitDrag = { ...drag, offset, target };
+  }
+  function dropPortrait(event: PointerEvent) {
+    if (portraitDrag?.pointer !== event.pointerId) return;
+    dragPortrait(event);
+    const drag = portraitDrag;
+    const handle = dragHandle;
+    cancelPortraitDrag();
+    if (drag) void movePortrait(drag.id, drag.target, handle);
+  }
+  function cancelPortraitDrag() {
+    const drag = portraitDrag;
+    portraitDrag = null;
+    if (drag && dragHandle?.hasPointerCapture(drag.pointer)) dragHandle.releasePointerCapture(drag.pointer);
+    dragHandle = undefined;
+  }
+  function arrangeKey(event: KeyboardEvent, id: string) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault(); event.stopPropagation(); cancelPortraitDrag();
+    const position = visibleStage.findIndex(({ character }) => character.id === id);
+    const target = event.key === "Home" ? 0 : event.key === "End" ? visibleStage.length - 1
+      : Math.max(0, Math.min(visibleStage.length - 1, position + (event.key === "ArrowLeft" ? -1 : 1)));
+    void movePortrait(id, target, event.currentTarget as HTMLButtonElement);
   }
   let settingsButton: HTMLButtonElement | undefined = $state();
   let locationSeed = $state<string | null>(null);
@@ -276,10 +376,12 @@
   }));
   // Preserve the cast's left-to-right order as additional outer positions open.
   // Only characters who are present share the available space.
-  const visibleStage = $derived(novelStageOrder(stageCharacters.length).flatMap(slot => {
+  const automaticStage = $derived(novelStageOrder(stageCharacters.length).flatMap(slot => {
     const character = stageCharacters[slot];
     return character ? [{ slot, character }] : [];
   }));
+  const visibleStage = $derived(orderedNovelPortraitIds(automaticStage.map(({ character }) => character.id), arrangementOrder)
+    .map(id => automaticStage.find(({ character }) => character.id === id)!));
   const portraitLayout = $derived(layoutNovelPortraits(stageWidth, stageHeight, visibleStage.map(({ character }) => {
     const measured = portraitSizes[character.id];
     return measured?.source === character.portrait ? measured?.ratio : undefined;
@@ -305,11 +407,19 @@
   const active = $derived(available && !extensionState.novelMinimized);
 
   $effect(() => {
+    // A resize or a changing cast invalidates the drag's original coordinates.
+    stageWidth; stageHeight; active; arranging;
+    automaticStage.map(({ character }) => character.id).join("\n");
+    untrack(cancelPortraitDrag);
+  });
+  onDestroy(cancelPortraitDrag);
+
+  $effect(() => {
     const text = narrationText;
     const key = narrationKey;
     const position = index;
     const allowContinue = autoContinue;
-    if (!autoReading || !active || !text || historyOpen || settingsOpen || jumpOpen || locationMenuOpen || autoMenuOpen || portraitMenu
+    if (!autoReading || !active || !text || arranging || historyOpen || settingsOpen || jumpOpen || locationMenuOpen || autoMenuOpen || portraitMenu
       || composing || retryEditing || continuing || continuationSnapshot || retryTracker || actionError) return;
     const due = performance.now() + novelAutoDelay(text);
     const timer = setInterval(() => {
@@ -382,7 +492,7 @@
       frames = []; index = 0; composing = false; lastSignature = "";
       autoReading = false; autoContinue = false; autoMenuOpen = false; panelHidden = false;
       retryEditing = false; retryInstruction = ""; settingsOpen = false; jumpOpen = false;
-      portraitMenu = null;
+      portraitMenu = null; arranging = false; cancelPortraitDrag();
       locationMenuOpen = false; locationOverride = "__auto"; locationSeed = null; failedBackground = "";
       output = null; sourceIds = new WeakMap(); nextSourceId = 0;
     });
@@ -529,6 +639,7 @@
   }
   async function exitNovel() {
     autoReading = false; autoMenuOpen = false; panelHidden = false;
+    arranging = false; cancelPortraitDrag();
     extensionState.novelMinimized = false;
     stopNarration();
     narrationScheduler?.dispose();
@@ -541,7 +652,7 @@
     event.preventDefault();
     autoReading = false; autoMenuOpen = false;
     stopNarration();
-    settingsOpen = false; locationMenuOpen = false; jumpOpen = false; portraitMenu = null;
+    settingsOpen = false; locationMenuOpen = false; jumpOpen = false; portraitMenu = null; arranging = false; cancelPortraitDrag();
     extensionState.novelMinimized = true;
     await tick();
     document.querySelector<HTMLTextAreaElement>("#game-text-input")?.focus();
@@ -568,6 +679,11 @@
     if (event.key === "Escape" && portraitMenu) {
       event.preventDefault(); event.stopPropagation(); closePortraitPicker(); return;
     }
+    if (event.key === "Escape" && arranging) {
+      event.preventDefault(); event.stopPropagation();
+      if (portraitDrag) cancelPortraitDrag(); else closeArrangement();
+      return;
+    }
     if (event.key === "Escape" && autoMenuOpen) {
       event.preventDefault(); event.stopPropagation(); autoMenuOpen = false; scene?.focus(); return;
     }
@@ -590,12 +706,12 @@
       return;
     }
     if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
-    if (portraitMenu) return;
+    if (portraitMenu || arranging) return;
     const origin = event.composedPath()[0];
     const target = origin instanceof Element ? origin : null;
     // Keep Space usable after clicking reader controls, without stealing it from
     // the composer, retry instructions, or location picker.
-    if (event.key === " " && !portraitMenu && !target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="option"], .location-control, .vn-settings-control, .page-jump, .stage-caption')) {
+    if (event.key === " " && !portraitMenu && !target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="option"], .location-control, .vn-settings-control, .page-jump, .stage-caption, .arrange-toggle')) {
       event.preventDefault();
       if (!event.repeat) navigate(index + 1);
       return;
@@ -624,7 +740,7 @@
   {#if historyOpen}
     <button class="resume" class:lynx-vn={isLynxCat()} onclick={() => { closeRetryHistory(); historyController?.abort(); }}>Return to visual novel</button>
   {:else}
-    <div class="novel" class:lynx-vn={isLynxCat()} class:scene-only={panelHidden} style:--reader-height={`${readerHeight}px`} style:--header-height={`${headerHeight}px`} role="dialog" aria-modal="true" aria-label="Visual novel" tabindex="-1" bind:this={scene} onkeydown={key}>
+    <div class="novel" class:lynx-vn={isLynxCat()} class:scene-only={panelHidden} class:arranging style:--reader-height={`${readerHeight}px`} style:--header-height={`${headerHeight}px`} role="dialog" aria-modal="true" aria-label="Visual novel" tabindex="-1" bind:this={scene} onkeydown={key}>
       <svg class="portrait-filters" width="0" height="0" aria-hidden="true" focusable="false">
         <defs>
           <filter id="novel-portrait-depth" x="-15%" y="-15%" width="130%" height="130%" color-interpolation-filters="sRGB">
@@ -649,7 +765,7 @@
       {/if}
       <header bind:clientHeight={headerHeight}>
         <span class="title"><span class="scenario-name" title={scenarioName}>{scenarioName}</span>{#if storyMetadata?.scenarioTitle}<small title={adventureName}>{adventureName}</small>{/if}</span>
-        <div class="tools top-tools" class:menu-open={settingsOpen || locationMenuOpen || autoMenuOpen}>
+        <div class="tools top-tools" class:menu-open={settingsOpen || locationMenuOpen || autoMenuOpen || arranging}>
           <div class="auto-control" role="group" aria-label="Automatic reading"
             onmouseenter={() => autoMenuOpen = true}
             onmouseleave={(event) => { if (!event.currentTarget.matches(":has(:focus-visible)")) autoMenuOpen = false; }}
@@ -664,6 +780,8 @@
             </div>
           </div>
           <button class="scene-toggle" aria-pressed={panelHidden} aria-controls="novel-reader-panels" title="Hide the reading panel and shading to see the full portraits." onclick={() => panelHidden = !panelHidden}>{panelHidden ? "Show" : "Hide"}</button>
+          <button class="arrange-toggle" bind:this={arrangeButton} aria-pressed={arranging} aria-controls="novel-arrangement-panel" disabled={!arrangementLoaded || !visibleStage.length}
+            title="Change the order of the characters in this adventure." onclick={toggleArrangement}>Arrange</button>
           <div class="vn-settings-control">
             <button bind:this={settingsButton} aria-expanded={settingsOpen} aria-controls="novel-settings-panel" onclick={() => settingsOpen = !settingsOpen}>Settings</button>
             {#if settingsOpen}
@@ -721,10 +839,19 @@
           </div>
         </div>
       </header>
+      {#if arranging}
+        <div id="novel-arrangement-panel" class="arrangement-panel" role="region" aria-label="Arrange portraits">
+          <div><strong>Arrange portraits</strong><small>Drag left or right, or use the arrow keys. Your order is saved.{autoReading ? " Auto is paused while you arrange." : ""}</small></div>
+          <div class="arrangement-actions"><button onclick={resetArrangement} disabled={!arrangementOrder.length}>Reset to automatic</button><button onclick={closeArrangement}>Done</button></div>
+          <span class="arrangement-status" role="status">{arrangementMessage}</span>
+        </div>
+      {/if}
       <div class="stage" role="group" aria-label="Characters in the scene" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
         {#each visibleStage as { character, slot }, position (slot)}
           {@const placement = portraitLayout[position]!}
           <div class="stage-slot" class:speaking={!!speaker && character.id === speaker}
+            class:dragging={portraitDrag?.id === character.id} class:arrange-target={portraitDrag && portraitDrag.id !== character.id && portraitDrag.target === position}
+            style:--arrange-x={`${portraitDrag?.id === character.id ? portraitDrag.offset : 0}px`}
             style:left={`${placement.left}px`} style:width={`${placement.width}px`} style:--portrait-height={`${placement.height}px`} style:--portrait-bottom={`${placement.bottom}px`}>
               {#key character.id}
                 <div class="stage-character" class:dimmed={$settings.novelStoryCardInstructions !== false && character.id !== speaker} transition:portraitFade>
@@ -734,7 +861,13 @@
                     <div class="placeholder" aria-hidden="true">{character.name.slice(0, 1)}</div>
                   {/if}
                 </div>
-                {#if (sceneCards.find(card => card.id === character.id)?.portraits?.length ?? 0) > 1}
+                {#if arranging}
+                  <button class="arrange-handle" aria-label={`Move ${character.name}. Use the left and right arrow keys to change position.`}
+                    title="Drag left or right. You can also use the arrow keys." style:bottom={`${placement.bottom}px`} style:height={`${placement.height}px`}
+                    onpointerdown={event => startPortraitDrag(event, character.id)} onpointermove={dragPortrait} onpointerup={dropPortrait}
+                    onpointercancel={cancelPortraitDrag} onlostpointercapture={cancelPortraitDrag} onkeydown={event => arrangeKey(event, character.id)}></button>
+                  <span class="stage-caption arrange-caption">↔ {character.name}</span>
+                {:else if (sceneCards.find(card => card.id === character.id)?.portraits?.length ?? 0) > 1}
                   <button class="stage-caption" class:dimmed={$settings.novelStoryCardInstructions !== false && character.id !== speaker}
                     disabled={!portraitChoicesLoaded} title="Choose a picture for {character.name}" aria-label="Choose a picture for {character.name}"
                     onclick={event => { portraitButton = event.currentTarget; portraitMenu = character.id; }}>{character.name} ▾</button>
@@ -895,6 +1028,17 @@
   button.stage-caption { pointer-events: auto; }
   button.stage-caption:hover { border-color: #64727c; }
   .stage-caption.dimmed { filter: brightness(0.45); }
+  .arrangement-panel { position: absolute; z-index: 3; top: calc(var(--scene-inset) + var(--header-height) + var(--scene-gap)); left: 50%; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: calc(100% - 2 * var(--scene-inset)); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; border: 1px solid #64727c; border-radius: 12px; background: #141e27f5; box-shadow: 0 8px 24px #0006; }
+  .arrangement-panel small { font-size: 12px; letter-spacing: normal; }
+  .arrangement-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .arrangement-status { flex-basis: 100%; font-size: 12px; }
+  .arrangement-status:empty { display: none; }
+  .arrange-handle { position: absolute; left: 0; width: 100%; padding: 0; border: 1px dashed #b9c2c870; border-radius: 12px; background: transparent; pointer-events: auto; cursor: grab; touch-action: none; user-select: none; }
+  .arrange-handle:hover:enabled { background: #f8ae2c0a; border-color: #f8ae2c; }
+  .arrange-caption { pointer-events: none; border-color: #b9c2c870; }
+  .stage-slot.dragging { transform: translateX(var(--arrange-x)); z-index: 2; }
+  .dragging .arrange-handle { cursor: grabbing; }
+  .arrange-target .arrange-handle { border: 2px solid #f8ae2c; background: #f8ae2c14; }
   .reader-panels { position: relative; z-index: 2; margin-top: auto; display: grid; grid-template-columns: clamp(160px, 18vw, 220px) minmax(0, 1fr) min(320px, 30vw); gap: 16px; width: 100%; max-height: 55%; flex-shrink: 0; }
   .reading-shade { position: absolute; z-index: 1; bottom: 0; left: 0; width: 100%; height: calc(var(--reader-height) + var(--bottom-inset) + 80px); background: linear-gradient(to bottom, transparent, #080d12e8 90px, #080d12f5); pointer-events: none; }
   .scene-only .reader-panels, .scene-only .reading-shade { visibility: hidden; pointer-events: none; }
