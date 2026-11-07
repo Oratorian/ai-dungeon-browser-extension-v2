@@ -18,6 +18,30 @@ export function orderedNovelPortraitIds(automatic: readonly string[], preferred:
   return [...saved, ...visible.filter(id => !savedIds.has(id))];
 }
 
+/** Match a horizontal drag to a visible slot, including coincident manual sizes. */
+export function novelPortraitDropTarget(centers: readonly number[], originalIndex: number, offset: number): number {
+  if (!Number.isInteger(originalIndex) || originalIndex < 0 || originalIndex >= centers.length
+    || !Number.isFinite(offset) || Math.abs(offset) < 4) {
+    return originalIndex;
+  }
+  for (let index = 0; index < centers.length; index++) {
+    const center = centers[index]!;
+    if (!Number.isFinite(center) || (index > 0 && center < centers[index - 1]! - 0.000001)) return originalIndex;
+  }
+  const draggedCenter = centers[originalIndex]! + offset;
+  if (!Number.isFinite(draggedCenter)) return originalIndex;
+  const distances = centers.map(center => Math.abs(center - draggedCenter));
+  const nearest = distances.reduce((minimum, distance) => Math.min(minimum, distance), Infinity);
+  // Compare every tie to the true minimum, rather than accumulating tolerances
+  // across neighbors. Rightward drags favor the rightmost matching slot.
+  if (offset > 0) {
+    for (let index = centers.length - 1; index >= 0; index--) if (distances[index]! <= nearest + 0.01) return index;
+  } else {
+    for (let index = 0; index < centers.length; index++) if (distances[index]! <= nearest + 0.01) return index;
+  }
+  return originalIndex;
+}
+
 /** Reorder the visible cast without moving absent actors in the saved arrangement. */
 export function moveNovelPortrait(
   order: readonly string[], visible: readonly string[], movedId: string, targetIndex: number,

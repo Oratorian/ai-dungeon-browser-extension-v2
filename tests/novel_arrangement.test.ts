@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moveNovelPortrait, orderedNovelPortraitIds, readNovelPortraitOrder } from "@/rendering/novel_arrangement";
+import { moveNovelPortrait, novelPortraitDropTarget, orderedNovelPortraitIds, readNovelPortraitOrder } from "@/rendering/novel_arrangement";
 
 const cast = ["sage", "nyx", "sera", "elarion", "coral", "faelar"];
 
@@ -77,5 +77,69 @@ describe("saved VN portrait arrangements", () => {
       .toEqual(["nyx", "absent", "faelar", "sage", "sera", "elarion", "coral"]);
     expect(saved).toEqual(["nyx", "absent", "sage"]);
     expect(automatic).toEqual(cast);
+  });
+});
+
+describe("VN portrait drop targets", () => {
+  it("chooses the nearest slot from the original actor's center", () => {
+    expect(novelPortraitDropTarget([100, 300, 650, 900, 1100], 0, 580)).toBe(2);
+    expect(novelPortraitDropTarget([100, 300, 650, 900, 1100], 4, -815)).toBe(1);
+    expect(novelPortraitDropTarget([100, 300, 650, 900, 1100], 2, 5000)).toBe(4);
+    expect(novelPortraitDropTarget([100, 300, 650, 900, 1100], 2, -5000)).toBe(0);
+  });
+
+  it.each([0, 0.5, -0.5, 3.99, -3.99])("keeps a click or tiny move of %spx in its original slot", offset => {
+    expect(novelPortraitDropTarget([600, 600, 600], 1, offset)).toBe(1);
+    expect(novelPortraitDropTarget([0, 1, 2], 0, offset)).toBe(0);
+  });
+
+  it("allows movement at the four-pixel threshold and resolves coincident slots in either direction", () => {
+    expect(novelPortraitDropTarget([600, 600, 600], 0, 4)).toBe(2);
+    expect(novelPortraitDropTarget([600, 600, 600], 2, -4)).toBe(0);
+    expect(novelPortraitDropTarget([600, 600], 0, 30)).toBe(1);
+    expect(novelPortraitDropTarget([600, 600], 1, -30)).toBe(0);
+  });
+
+  it("breaks equidistant midpoint ties according to drag direction", () => {
+    expect(novelPortraitDropTarget([0, 10, 20], 0, 15)).toBe(2);
+    expect(novelPortraitDropTarget([0, 10, 20], 2, -5)).toBe(1);
+  });
+
+  it("treats distances within .01px of the nearest as ties, without chaining tolerance", () => {
+    expect(novelPortraitDropTarget([0, 10, 10.009], 0, 10)).toBe(2);
+    expect(novelPortraitDropTarget([9.991, 10, 20], 2, -10)).toBe(0);
+    expect(novelPortraitDropTarget([0, 10, 10.009, 10.018], 0, 10)).toBe(2);
+    expect(novelPortraitDropTarget([9.982, 9.991, 10, 20], 3, -10)).toBe(1);
+    expect(novelPortraitDropTarget([0, 10, 10.011], 0, 10)).toBe(1);
+  });
+
+  it("accepts negligible center reconstruction roundoff in an overlapping layout", () => {
+    expect(novelPortraitDropTarget([600, 599.9999999999999, 600], 0, 10)).toBe(2);
+    expect(novelPortraitDropTarget([600, 599.9999999999999, 600], 2, -10)).toBe(0);
+  });
+
+  it.each([-1, 3, 1.5, NaN, Infinity])("returns an invalid original index %s unchanged", original => {
+    expect(novelPortraitDropTarget([100, 300, 600], original, 100)).toBe(original);
+  });
+
+  it.each([NaN, Infinity, -Infinity])("ignores a nonfinite drag offset %s", offset => {
+    expect(novelPortraitDropTarget([100, 300, 600], 1, offset)).toBe(1);
+  });
+
+  it("ignores empty, nonfinite and genuinely reversed center lists", () => {
+    for (const centers of [[], [100, NaN, 300], [100, Infinity, 300], [100, 99.99, 300]]) {
+      expect(novelPortraitDropTarget(centers, 1, 150)).toBe(1);
+    }
+    const sparse = new Array<number>(3);
+    sparse[0] = 100; sparse[2] = 300;
+    expect(novelPortraitDropTarget(sparse, 0, 300)).toBe(0);
+    expect(novelPortraitDropTarget([Number.MAX_VALUE], 0, Number.MAX_VALUE)).toBe(0);
+  });
+
+  it("keeps a lone portrait in place and does not mutate a frozen center list", () => {
+    expect(novelPortraitDropTarget([200], 0, 100)).toBe(0);
+    const centers = Object.freeze([600, 600, 600]);
+    expect(novelPortraitDropTarget(centers, 1, 20)).toBe(2);
+    expect(centers).toEqual([600, 600, 600]);
   });
 });
