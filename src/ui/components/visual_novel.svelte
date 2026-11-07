@@ -1124,6 +1124,9 @@
     font-family: inherit; font-weight: 600; box-shadow: none;
   }
   :global(.novel.lynx-vn button:hover:enabled), :global(.resume.lynx-vn:hover) { background: #1b263b; border-color: #7b9cff; color: #f1f7ff; }
+  :global(.novel.lynx-vn .arrange-handle) { background: transparent; border-color: #7b9cff70; border-radius: 12px; }
+  :global(.novel.lynx-vn .arrange-handle:hover:enabled) { background: #7b9cff0a; border-color: #7b9cff; }
+  :global(.novel.lynx-vn .arrange-target .arrange-handle) { background: #7b9cff14; border: 2px solid #7b9cff; }
   :global(.novel.lynx-vn button:focus-visible), :global(.novel.lynx-vn input:focus-visible), :global(.novel.lynx-vn textarea:focus-visible), :global(.resume.lynx-vn:focus-visible) { outline: 2px solid #7b9cff; outline-offset: 3px; }
   :global(.novel.lynx-vn .accent), :global(.novel.lynx-vn .send), :global(.novel.lynx-vn button[aria-pressed="true"]), :global(.novel.lynx-vn button[aria-checked="true"]), :global(.novel.lynx-vn .settings-tab[aria-selected="true"]) {
     background: #192743; border-color: #7b9cff; color: #abc0ff;
@@ -1132,7 +1135,7 @@
   :global(.novel.lynx-vn .accent:hover:enabled), :global(.novel.lynx-vn .send:hover:enabled) { background: #263b61; color: #fff; }
   :global(.novel.lynx-vn .generation-controls button) { border-color: #7b9cff; color: #7b9cff; }
   :global(.novel.lynx-vn .retry-control button) { border-color: #69c4b2; color: #69c4b2; }
-  :global(.novel.lynx-vn .vn-settings-panel), :global(.novel.lynx-vn .location-panel), :global(.novel.lynx-vn .auto-panel-content), :global(.novel.lynx-vn .audio-menu), :global(.novel.lynx-vn .action-menu), :global(.novel.lynx-vn .jump-panel) {
+  :global(.novel.lynx-vn .vn-settings-panel), :global(.novel.lynx-vn .location-panel), :global(.novel.lynx-vn .auto-panel-content), :global(.novel.lynx-vn .audio-menu), :global(.novel.lynx-vn .action-menu), :global(.novel.lynx-vn .jump-panel), :global(.novel.lynx-vn .arrangement-panel) {
     background: #0c1016fa; border-color: #3b414c; border-radius: 6px; box-shadow: 0 12px 32px #0006;
   }
   :global(.novel.lynx-vn .settings-tabs) { border-color: #3b414c; background: #090b0f; border-radius: 6px; }
