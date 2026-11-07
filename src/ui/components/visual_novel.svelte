@@ -20,9 +20,10 @@
   import { parseNovel, type NovelCharacter, type NovelFrame } from "@/rendering/novel";
   import { readNovelPassages } from "@/rendering/novel_dom";
   import { createNovelStageTracker, novelStageOrder } from "@/rendering/novel_stage";
-  import { layoutNovelPortraits } from "@/rendering/novel_layout";
-  import { readNovelPortraitOrder, orderedNovelPortraitIds, moveNovelPortrait, novelPortraitDropTarget } from "@/rendering/novel_arrangement";
+  import { layoutNovelPortraits, type NovelPortraitPlacement } from "@/rendering/novel_layout";
+  import { readNovelPortraitOrder, orderedNovelPortraitIds } from "@/rendering/novel_arrangement";
   import { readNovelPortraitSizes, type NovelPortraitSizes } from "@/rendering/novel_sizes";
+  import { readNovelPortraitTransforms, applyNovelPortraitTransform, novelPortraitTransform, type NovelPortraitTransforms } from "@/rendering/novel_placement";
   import { novelSpeakers } from "@/rendering/novel_speaker";
   import { vnCardError, syncVnCard } from "@/aid/vn_card_sync";
   import { createNovelLocationTracker, retainedLocationSeed, type NovelLocation } from "@/rendering/novel_location";
@@ -105,28 +106,34 @@
   let arranging = $state(false);
   let arrangementOrder = $state<string[]>([]);
   let manualPortraitSizes = $state<NovelPortraitSizes>({});
-  let resizingCharacter = $state("");
+  let portraitTransforms = $state<NovelPortraitTransforms>({});
+  let selectedPortrait = $state("");
   let arrangementLoaded = $state(false);
   let arrangementMessage = $state("");
   let arrangeButton: HTMLButtonElement | undefined = $state();
   let dragHandle: HTMLButtonElement | undefined;
-  let portraitDrag = $state<{ id: string; pointer: number; startX: number; offset: number; target: number } | null>(null);
+  type PortraitGesture = { id: string; pointer: number; mode: "move" | "resize"; startX: number; startY: number;
+    origin: NovelPortraitPlacement; preview: NovelPortraitPlacement };
+  let portraitGesture = $state<PortraitGesture | null>(null);
   let arrangementSave: Promise<unknown> = Promise.resolve();
   let arrangementRevision = 0;
   const arrangementStoreKey = $derived($playedAdventureId ? `vn-arrangement:${$playedAdventureId}:${$selected ?? "native"}` : "");
   const sizeStoreKey = $derived($playedAdventureId ? `vn-sizes:${$playedAdventureId}:${$selected ?? "native"}` : "");
+  const transformStoreKey = $derived($playedAdventureId ? `vn-transforms:${$playedAdventureId}:${$selected ?? "native"}` : "");
   $effect(() => {
     const key = arrangementStoreKey;
     const sizeKey = sizeStoreKey;
+    const transformKey = transformStoreKey;
     untrack(() => {
       cancelPortraitDrag(); arranging = false; arrangementOrder = []; arrangementLoaded = false; arrangementMessage = "";
-      manualPortraitSizes = {}; resizingCharacter = "";
+      manualPortraitSizes = {}; portraitTransforms = {}; selectedPortrait = "";
     });
     let disposed = false;
-    if (key) void arrangementSave.then(() => chrome.storage.local.get([key, sizeKey])).then(saved => {
+    if (key) void arrangementSave.then(() => chrome.storage.local.get([key, sizeKey, transformKey])).then(saved => {
       if (!disposed) {
         arrangementOrder = readNovelPortraitOrder(saved[key]);
         manualPortraitSizes = readNovelPortraitSizes(saved[sizeKey]);
+        portraitTransforms = readNovelPortraitTransforms(saved[transformKey]);
       }
     }).catch(() => {}).finally(() => { if (!disposed) arrangementLoaded = true; });
     return () => { disposed = true; };
@@ -137,9 +144,11 @@
     const order = $state.snapshot(arrangementOrder);
     const sizeKey = sizeStoreKey;
     const sizes = $state.snapshot(manualPortraitSizes);
+    const transformKey = transformStoreKey;
+    const transforms = $state.snapshot(portraitTransforms);
     const revision = ++arrangementRevision;
     // Keep quick keyboard moves in order, even if a storage write is slow.
-    arrangementSave = arrangementSave.catch(() => {}).then(() => chrome.storage.local.set({ [key]: order, [sizeKey]: sizes })).catch(() => {
+    arrangementSave = arrangementSave.catch(() => {}).then(() => chrome.storage.local.set({ [key]: order, [sizeKey]: sizes, [transformKey]: transforms })).catch(() => {
       if (arrangementStoreKey === key && arrangementRevision === revision) arrangementMessage = "Your changes couldn't be saved. Please try again.";
     });
   }
@@ -153,76 +162,83 @@
     cancelPortraitDrag(); arranging = false; arrangeButton?.focus();
   }
   function resetArrangement() {
-    cancelPortraitDrag(); arrangementOrder = []; manualPortraitSizes = {}; saveArrangement();
+    cancelPortraitDrag(); arrangementOrder = []; manualPortraitSizes = {}; portraitTransforms = {}; saveArrangement();
     arrangementMessage = "Automatic positions and sizes restored.";
+    arrangeButton?.focus();
   }
-  function choosePortraitSize(value: number) {
-    if (!arranging || !arrangementLoaded || !resizingPortrait || !Number.isFinite(value)) return;
-    cancelPortraitDrag();
-    const size = Math.max(10, Math.min(100, Math.round(value)));
-    manualPortraitSizes = { ...manualPortraitSizes, [resizingPortrait.character.id]: size };
-    saveArrangement();
-    arrangementMessage = `${resizingPortrait.character.name} uses a manual size.`;
-  }
-  function useAutomaticSize() {
-    if (!resizingPortrait) return;
+  async function resetPortrait(id: string, handle?: HTMLButtonElement | null) {
     cancelPortraitDrag();
     const sizes = { ...manualPortraitSizes };
-    delete sizes[resizingPortrait.character.id];
-    manualPortraitSizes = sizes; saveArrangement();
-    arrangementMessage = `${resizingPortrait.character.name} uses automatic sizing again.`;
-  }
-  async function movePortrait(id: string, target: number, handle?: HTMLButtonElement) {
-    const ids = visibleStage.map(({ character }) => character.id);
-    if (ids.indexOf(id) === target) return;
-    arrangementOrder = moveNovelPortrait(arrangementOrder, ids, id, target);
-    saveArrangement();
-    const name = characters.find(character => character.id === id)?.name ?? "Character";
-    arrangementMessage = `${name} moved to position ${target + 1} of ${ids.length}.`;
-    // Moving a keyed DOM block can drop focus. Keep repeated arrow keys on
-    // the same actor, and return pointer users to their moved handle as well.
+    const transforms = { ...portraitTransforms };
+    delete sizes[id]; delete transforms[id];
+    manualPortraitSizes = sizes; portraitTransforms = transforms; saveArrangement();
+    arrangementMessage = "Automatic position and size restored for this character.";
     await tick();
     if (arranging && active && handle?.isConnected) handle.focus({ preventScroll: true });
   }
-  function startPortraitDrag(event: PointerEvent, id: string) {
-    if (!arranging || !arrangementLoaded || portraitDrag || event.button !== 0 || visibleStage.length < 2) return;
+  function startPortraitGesture(event: PointerEvent, id: string, mode: PortraitGesture["mode"]) {
+    if (!arranging || !arrangementLoaded || portraitGesture || event.button !== 0) return;
     const position = visibleStage.findIndex(({ character }) => character.id === id);
     const placement = portraitLayout[position];
-    if (!placement) return;
+    if (!placement?.width || !placement.height) return;
     event.preventDefault(); event.stopPropagation();
+    selectedPortrait = id;
     dragHandle = event.currentTarget as HTMLButtonElement;
     dragHandle.focus({ preventScroll: true }); dragHandle.setPointerCapture(event.pointerId);
-    portraitDrag = { id, pointer: event.pointerId, startX: event.clientX, offset: 0, target: position };
+    portraitGesture = { id, pointer: event.pointerId, mode, startX: event.clientX, startY: event.clientY,
+      origin: { ...placement }, preview: { ...placement } };
+  }
+  function gesturePlacement(origin: NovelPortraitPlacement, mode: PortraitGesture["mode"], dx: number, dy: number) {
+    if ((!dx && !dy) || (mode === "resize" && !dy)) return origin;
+    let placement: NovelPortraitPlacement;
+    if (mode === "move") placement = { ...origin, left: origin.left + dx, bottom: origin.bottom - dy };
+    else {
+      const ratio = origin.width / origin.height;
+      const center = origin.left + origin.width / 2;
+      const maximum = Math.min(stageHeight - origin.bottom, 2 * Math.min(center, stageWidth - center) / ratio);
+      const height = Math.min(maximum, Math.max(Math.min(48, maximum), origin.height - dy));
+      placement = { left: center - height * ratio / 2, bottom: origin.bottom, width: height * ratio, height };
+    }
+    const transform = novelPortraitTransform(stageWidth, stageHeight, placement);
+    return transform ? applyNovelPortraitTransform(stageWidth, stageHeight, origin, transform) : origin;
   }
   function dragPortrait(event: PointerEvent) {
-    const drag = portraitDrag;
+    const drag = portraitGesture;
     if (!drag || event.pointerId !== drag.pointer) return;
-    const offset = event.clientX - drag.startX;
-    const target = novelPortraitDropTarget(portraitLayout.map(placement => placement.left + placement.width / 2),
-      visibleStage.findIndex(({ character }) => character.id === drag.id), offset);
-    portraitDrag = { ...drag, offset, target };
+    portraitGesture = { ...drag, preview: gesturePlacement(drag.origin, drag.mode, event.clientX - drag.startX, event.clientY - drag.startY) };
   }
   function dropPortrait(event: PointerEvent) {
-    if (portraitDrag?.pointer !== event.pointerId) return;
+    if (portraitGesture?.pointer !== event.pointerId) return;
     dragPortrait(event);
-    const drag = portraitDrag;
-    const handle = dragHandle;
+    const drag = portraitGesture;
     cancelPortraitDrag();
-    if (drag) void movePortrait(drag.id, drag.target, handle);
+    if (drag && (drag.preview.left !== drag.origin.left || drag.preview.bottom !== drag.origin.bottom || drag.preview.height !== drag.origin.height)) {
+      commitPortraitPlacement(drag.id, drag.preview);
+    }
+  }
+  function commitPortraitPlacement(id: string, placement: NovelPortraitPlacement) {
+    const transform = novelPortraitTransform(stageWidth, stageHeight, placement);
+    if (!transform) return;
+    portraitTransforms = { ...portraitTransforms, [id]: transform }; saveArrangement();
+    arrangementMessage = "Portrait position and size saved.";
   }
   function cancelPortraitDrag() {
-    const drag = portraitDrag;
-    portraitDrag = null;
+    const drag = portraitGesture;
+    portraitGesture = null;
     if (drag && dragHandle?.hasPointerCapture(drag.pointer)) dragHandle.releasePointerCapture(drag.pointer);
     dragHandle = undefined;
   }
-  function arrangeKey(event: KeyboardEvent, id: string) {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+  function arrangeKey(event: KeyboardEvent, id: string, mode: PortraitGesture["mode"]) {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
     event.preventDefault(); event.stopPropagation(); cancelPortraitDrag();
     const position = visibleStage.findIndex(({ character }) => character.id === id);
-    const target = event.key === "Home" ? 0 : event.key === "End" ? visibleStage.length - 1
-      : Math.max(0, Math.min(visibleStage.length - 1, position + (event.key === "ArrowLeft" ? -1 : 1)));
-    void movePortrait(id, target, event.currentTarget as HTMLButtonElement);
+    const origin = settledPortraitLayout[position];
+    if (!origin) return;
+    const step = event.shiftKey ? 20 : 5;
+    const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+    const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
+    if (mode === "resize" && !dy) return;
+    commitPortraitPlacement(id, gesturePlacement(origin, mode, dx, dy));
   }
   let settingsButton: HTMLButtonElement | undefined = $state();
   let locationSeed = $state<string | null>(null);
@@ -406,15 +422,17 @@
   }));
   const visibleStage = $derived(orderedNovelPortraitIds(automaticStage.map(({ character }) => character.id), arrangementOrder)
     .map(id => automaticStage.find(({ character }) => character.id === id)!));
-  const portraitLayout = $derived(layoutNovelPortraits(stageWidth, stageHeight, visibleStage.map(({ character }) => {
+  const automaticPortraitLayout = $derived(layoutNovelPortraits(stageWidth, stageHeight, visibleStage.map(({ character }) => {
     const measured = portraitSizes[character.id];
     return measured?.source === character.portrait ? measured?.ratio : undefined;
   }), visibleStage.map(({ character }) => Object.hasOwn(manualPortraitSizes, character.id) ? manualPortraitSizes[character.id] : undefined)));
-  const resizingPortrait = $derived(visibleStage.find(({ character }) => character.id === resizingCharacter) ?? visibleStage[0]);
-  const manualPortraitSize = $derived(resizingPortrait && Object.hasOwn(manualPortraitSizes, resizingPortrait.character.id)
-    ? manualPortraitSizes[resizingPortrait.character.id] : undefined);
-  const portraitSizePercent = $derived(Math.max(10, Math.min(100, manualPortraitSize ?? Math.round(stageHeight > 0
-    ? (portraitLayout[visibleStage.indexOf(resizingPortrait!)]?.height ?? 0) / stageHeight * 100 : 50))));
+  const settledPortraitLayout = $derived(automaticPortraitLayout.map((placement, position) => {
+    const id = visibleStage[position]!.character.id;
+    return applyNovelPortraitTransform(stageWidth, stageHeight, placement, Object.hasOwn(portraitTransforms, id) ? portraitTransforms[id] : undefined);
+  }));
+  const portraitLayout = $derived(settledPortraitLayout.map((placement, position) =>
+    portraitGesture?.id === visibleStage[position]!.character.id ? portraitGesture.preview : placement));
+  const hasPortraitOverrides = $derived(!!arrangementOrder.length || !!Object.keys(manualPortraitSizes).length || !!Object.keys(portraitTransforms).length);
   const speakers = $derived($settings.novelStoryCardInstructions !== false ? novelSpeakers(frames, characters) : []);
   const speechKeys = $derived(frames.map((frame, position) => {
     const card = sceneCards.find(card => card.id === speakers[position]);
@@ -437,7 +455,7 @@
 
   $effect(() => {
     // A resize, newly measured picture or changing cast invalidates drag coordinates.
-    portraitLayout; active; arranging;
+    settledPortraitLayout; active; arranging;
     automaticStage.map(({ character }) => character.id).join("\n");
     untrack(cancelPortraitDrag);
   });
@@ -710,7 +728,7 @@
     }
     if (event.key === "Escape" && arranging) {
       event.preventDefault(); event.stopPropagation();
-      if (portraitDrag) cancelPortraitDrag(); else closeArrangement();
+      if (portraitGesture) cancelPortraitDrag(); else closeArrangement();
       return;
     }
     if (event.key === "Escape" && autoMenuOpen) {
@@ -809,8 +827,11 @@
             </div>
           </div>
           <button class="scene-toggle" aria-pressed={panelHidden} aria-controls="novel-reader-panels" title="Hide the reading panel and shading to see the full portraits." onclick={() => panelHidden = !panelHidden}>{panelHidden ? "Show" : "Hide"}</button>
-          <button class="arrange-toggle" bind:this={arrangeButton} aria-pressed={arranging} aria-controls="novel-arrangement-panel" disabled={!arrangementLoaded || !visibleStage.length}
-            title="Change the order of the characters in this adventure." onclick={toggleArrangement}>Arrange</button>
+          <div class="arrange-control">
+            <button class="arrange-toggle" bind:this={arrangeButton} aria-pressed={arranging} aria-controls="novel-portrait-stage" disabled={!arrangementLoaded || !visibleStage.length}
+              title="Drag portraits to move them. Pull a corner up or down to resize." onclick={toggleArrangement}>{arranging ? "Done" : "Arrange"}</button>
+            {#if arranging}<button class="arrange-reset" aria-label="Reset all portraits to automatic" title="Reset all positions and sizes" onclick={resetArrangement} disabled={!hasPortraitOverrides}>↺</button>{/if}
+          </div>
           <div class="vn-settings-control">
             <button bind:this={settingsButton} aria-expanded={settingsOpen} aria-controls="novel-settings-panel" onclick={() => settingsOpen = !settingsOpen}>Settings</button>
             {#if settingsOpen}
@@ -869,34 +890,14 @@
         </div>
       </header>
       {#if arranging}
-        <div id="novel-arrangement-panel" class="arrangement-panel" role="region" aria-label="Arrange portraits">
-          <div><strong>Arrange portraits</strong><small>Drag left or right, or use the arrow keys. Your changes are saved.{autoReading ? " Auto is paused while you arrange." : ""}</small></div>
-          <div class="arrangement-actions"><button onclick={resetArrangement} disabled={!arrangementOrder.length && !Object.keys(manualPortraitSizes).length}>Reset to automatic</button><button onclick={closeArrangement}>Done</button></div>
-          {#if resizingPortrait}
-            <div class="portrait-size-controls">
-              <label class="portrait-size-character">Character
-                <select aria-label="Portrait to resize" value={resizingPortrait.character.id} onchange={event => resizingCharacter = event.currentTarget.value}>
-                  {#each visibleStage as { character } (character.id)}<option value={character.id}>{character.name}</option>{/each}
-                </select>
-              </label>
-              <div class="portrait-size-slider">
-                <label for="novel-portrait-size">Size <output for="novel-portrait-size">{manualPortraitSize === undefined ? "Automatic" : `${manualPortraitSize}%`}</output></label>
-                <input id="novel-portrait-size" aria-label="Portrait size" type="range" min="10" max="100" step="1" value={portraitSizePercent}
-                  oninput={event => choosePortraitSize(Number(event.currentTarget.value))} />
-              </div>
-              <button onclick={useAutomaticSize} disabled={manualPortraitSize === undefined}>Use automatic size</button>
-              <small>Manual sizes stay the same when other characters come and go. Large pictures may overlap, but still fit the screen.</small>
-            </div>
-          {/if}
-          <span class="arrangement-status" role="status">{arrangementMessage}</span>
-        </div>
+        <small id="novel-arrangement-hint" class="arrangement-hint">Drag to move. Pull a corner up/down to resize.{autoReading ? " Auto is paused." : ""}</small>
+        <span class="arrangement-status" role="status">{arrangementMessage}</span>
       {/if}
-      <div class="stage" role="group" aria-label="Characters in the scene" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
+      <div id="novel-portrait-stage" class="stage" role="group" aria-label="Characters in the scene" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
         {#each visibleStage as { character, slot }, position (slot)}
           {@const placement = portraitLayout[position]!}
-          <div class="stage-slot" class:speaking={!!speaker && character.id === speaker} class:resize-selected={arranging && resizingPortrait?.character.id === character.id}
-            class:dragging={portraitDrag?.id === character.id} class:arrange-target={portraitDrag && portraitDrag.id !== character.id && portraitDrag.target === position}
-            style:--arrange-x={`${portraitDrag?.id === character.id ? portraitDrag.offset : 0}px`}
+          <div class="stage-slot" class:speaking={!!speaker && character.id === speaker} class:resize-selected={arranging && selectedPortrait === character.id}
+            class:dragging={portraitGesture?.id === character.id} class:resizing={portraitGesture?.id === character.id && portraitGesture.mode === "resize"}
             style:left={`${placement.left}px`} style:width={`${placement.width}px`} style:--portrait-height={`${placement.height}px`} style:--portrait-bottom={`${placement.bottom}px`}>
               {#key character.id}
                 <div class="stage-character" class:dimmed={$settings.novelStoryCardInstructions !== false && character.id !== speaker} transition:portraitFade>
@@ -907,11 +908,19 @@
                   {/if}
                 </div>
                 {#if arranging}
-                  <button class="arrange-handle" aria-label={`Move ${character.name}. Use the left and right arrow keys to change position.`}
-                    title="Drag left or right. You can also use the arrow keys." style:bottom={`${placement.bottom}px`} style:height={`${placement.height}px`}
-                    onpointerdown={event => startPortraitDrag(event, character.id)} onpointermove={dragPortrait} onpointerup={dropPortrait}
-                    onpointercancel={cancelPortraitDrag} onlostpointercapture={cancelPortraitDrag} onkeydown={event => arrangeKey(event, character.id)}
-                    onfocus={() => resizingCharacter = character.id}></button>
+                  <button class="arrange-handle" aria-label={`Move ${character.name}. Use the arrow keys to change position.`} aria-describedby="novel-arrangement-hint"
+                    title="Drag freely to move. Arrow keys also work; hold Shift for bigger steps." style:bottom={`${placement.bottom}px`} style:height={`${placement.height}px`}
+                    onpointerdown={event => startPortraitGesture(event, character.id, "move")} onpointermove={dragPortrait} onpointerup={dropPortrait}
+                    onpointercancel={cancelPortraitDrag} onlostpointercapture={cancelPortraitDrag} onkeydown={event => arrangeKey(event, character.id, "move")}
+                    onfocus={() => selectedPortrait = character.id}></button>
+                  <button class="portrait-resize-handle" aria-label={`Resize ${character.name}. Use up and down arrow keys to change size.`}
+                    title="Pull up to enlarge, down to shrink." onpointerdown={event => startPortraitGesture(event, character.id, "resize")}
+                    onpointermove={dragPortrait} onpointerup={dropPortrait} onpointercancel={cancelPortraitDrag} onlostpointercapture={cancelPortraitDrag}
+                    onkeydown={event => arrangeKey(event, character.id, "resize")} onfocus={() => selectedPortrait = character.id}>↕</button>
+                  {#if Object.hasOwn(portraitTransforms, character.id) || Object.hasOwn(manualPortraitSizes, character.id)}
+                    <button class="portrait-reset" aria-label={`Reset ${character.name} to automatic`} title="Reset this portrait"
+                      onclick={event => resetPortrait(character.id, event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".arrange-handle"))}>↺</button>
+                  {/if}
                   <span class="stage-caption arrange-caption">↔ {character.name}</span>
                 {:else if (sceneCards.find(card => card.id === character.id)?.portraits?.length ?? 0) > 1}
                   <button class="stage-caption" class:dimmed={$settings.novelStoryCardInstructions !== false && character.id !== speaker}
@@ -1074,27 +1083,23 @@
   button.stage-caption { pointer-events: auto; }
   button.stage-caption:hover { border-color: #64727c; }
   .stage-caption.dimmed { filter: brightness(0.45); }
-  .arrangement-panel { position: absolute; z-index: 3; top: calc(var(--scene-inset) + var(--header-height) + var(--scene-gap)); left: 50%; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: calc(100% - 2 * var(--scene-inset)); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; border: 1px solid #64727c; border-radius: 12px; background: #141e27f5; box-shadow: 0 8px 24px #0006; }
-  .arrangement-panel small { font-size: 12px; letter-spacing: normal; }
-  .arrangement-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .arrangement-status { flex-basis: 100%; font-size: 12px; }
-  .arrangement-status:empty { display: none; }
-  .portrait-size-controls { flex-basis: 100%; min-width: 0; display: flex; align-items: end; flex-wrap: wrap; gap: 8px 16px; border-top: 1px solid #64727c70; padding-top: 10px; }
-  .portrait-size-controls label { display: block; font-size: 12px; }
-  .portrait-size-character { flex: 1 1 150px; min-width: 0; }
-  .portrait-size-character select { width: 100%; min-width: 0; box-sizing: border-box; margin-top: 4px; padding: 8px; border: 1px solid #64727c; border-radius: 8px; background: #202b34; color: #eee8de; font: inherit; }
-  .portrait-size-slider { flex: 2 1 180px; min-width: 0; }
-  .portrait-size-slider label { display: flex; justify-content: space-between; gap: 12px; }
-  .portrait-size-slider input { width: 100%; height: 36px; margin: 4px 0 0; accent-color: #f8ae2c; cursor: pointer; }
-  .portrait-size-controls small { flex-basis: 100%; margin-top: 0; }
+  .arrange-control { position: relative; }
+  .arrange-toggle { min-width: 88px; }
+  .arrange-toggle[aria-pressed="true"] { border-color: #f8ae2c; }
+  .arrange-reset { position: absolute; top: calc(100% + 8px); right: 0; width: 32px; height: 32px; padding: 0; font-size: 20px; }
+  .arrangement-hint { position: absolute; top: calc(var(--scene-inset) + var(--header-height) + var(--scene-gap)); left: var(--scene-inset); z-index: 3; max-width: calc(100% - 2 * var(--scene-inset) - 140px); margin: 0; padding: 5px 8px; border-radius: 6px; background: #10171dcc; font-size: 11px; letter-spacing: normal; pointer-events: none; }
+  .arrangement-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .resize-selected .arrange-handle { border-color: #f8ae2c; }
   .arrange-handle { position: absolute; left: 0; width: 100%; padding: 0; border: 1px dashed #b9c2c870; border-radius: 12px; background: transparent; pointer-events: auto; cursor: grab; touch-action: none; user-select: none; }
   .arrange-handle:hover:enabled { background: #f8ae2c0a; border-color: #f8ae2c; }
   .arrange-caption { pointer-events: none; border-color: #b9c2c870; }
   .stage-slot.resize-selected { z-index: 2; }
-  .stage-slot.dragging { transform: translateX(var(--arrange-x)); z-index: 3; }
+  .stage-slot.dragging { z-index: 3; }
   .dragging .arrange-handle { cursor: grabbing; }
-  .arrange-target .arrange-handle { border: 2px solid #f8ae2c; background: #f8ae2c14; }
+  .portrait-resize-handle, .portrait-reset { position: absolute; z-index: 4; bottom: calc(var(--portrait-bottom) + var(--portrait-height) - 28px); width: 28px; height: 28px; padding: 0; border-radius: 6px; font-size: 20px; line-height: 1; opacity: 0; pointer-events: auto; touch-action: none; user-select: none; }
+  .portrait-resize-handle { right: 0; cursor: ns-resize; border-color: #f8ae2c; }
+  .portrait-reset { left: 0; }
+  .stage-slot:hover .portrait-resize-handle, .stage-slot:hover .portrait-reset, .stage-slot:has(:focus-visible) .portrait-resize-handle, .stage-slot:has(:focus-visible) .portrait-reset, .resize-selected .portrait-resize-handle, .resize-selected .portrait-reset { opacity: 1; }
   .reader-panels { position: relative; z-index: 2; margin-top: auto; display: grid; grid-template-columns: clamp(160px, 18vw, 220px) minmax(0, 1fr) min(320px, 30vw); gap: 16px; width: 100%; max-height: 55%; flex-shrink: 0; }
   .reading-shade { position: absolute; z-index: 1; bottom: 0; left: 0; width: 100%; height: calc(var(--reader-height) + var(--bottom-inset) + 80px); background: linear-gradient(to bottom, transparent, #080d12e8 90px, #080d12f5); pointer-events: none; }
   .scene-only .reader-panels, .scene-only .reading-shade { visibility: hidden; pointer-events: none; }
@@ -1182,10 +1187,8 @@
   :global(.novel.lynx-vn button:hover:enabled), :global(.resume.lynx-vn:hover) { background: #1b263b; border-color: #7b9cff; color: #f1f7ff; }
   :global(.novel.lynx-vn .arrange-handle) { background: transparent; border-color: #7b9cff70; border-radius: 12px; }
   :global(.novel.lynx-vn .arrange-handle:hover:enabled) { background: #7b9cff0a; border-color: #7b9cff; }
-  :global(.novel.lynx-vn .arrange-target .arrange-handle) { background: #7b9cff14; border: 2px solid #7b9cff; }
   :global(.novel.lynx-vn .resize-selected .arrange-handle) { border-color: #7b9cff; }
-  :global(.novel.lynx-vn .portrait-size-slider input) { accent-color: #7b9cff; background: transparent; border: 0; }
-  :global(.novel.lynx-vn .portrait-size-character select) { background: #090b0f; border-color: #3b414c; color: #f1f7ff; }
+  :global(.novel.lynx-vn .portrait-resize-handle) { border-color: #7b9cff; color: #abc0ff; }
   :global(.novel.lynx-vn button:focus-visible), :global(.novel.lynx-vn input:focus-visible), :global(.novel.lynx-vn textarea:focus-visible), :global(.resume.lynx-vn:focus-visible) { outline: 2px solid #7b9cff; outline-offset: 3px; }
   :global(.novel.lynx-vn .accent), :global(.novel.lynx-vn .send), :global(.novel.lynx-vn button[aria-pressed="true"]), :global(.novel.lynx-vn button[aria-checked="true"]), :global(.novel.lynx-vn .settings-tab[aria-selected="true"]) {
     background: #192743; border-color: #7b9cff; color: #abc0ff;
@@ -1194,7 +1197,7 @@
   :global(.novel.lynx-vn .accent:hover:enabled), :global(.novel.lynx-vn .send:hover:enabled) { background: #263b61; color: #fff; }
   :global(.novel.lynx-vn .generation-controls button) { border-color: #7b9cff; color: #7b9cff; }
   :global(.novel.lynx-vn .retry-control button) { border-color: #69c4b2; color: #69c4b2; }
-  :global(.novel.lynx-vn .vn-settings-panel), :global(.novel.lynx-vn .location-panel), :global(.novel.lynx-vn .auto-panel-content), :global(.novel.lynx-vn .audio-menu), :global(.novel.lynx-vn .action-menu), :global(.novel.lynx-vn .jump-panel), :global(.novel.lynx-vn .arrangement-panel) {
+  :global(.novel.lynx-vn .vn-settings-panel), :global(.novel.lynx-vn .location-panel), :global(.novel.lynx-vn .auto-panel-content), :global(.novel.lynx-vn .audio-menu), :global(.novel.lynx-vn .action-menu), :global(.novel.lynx-vn .jump-panel) {
     background: #0c1016fa; border-color: #3b414c; border-radius: 6px; box-shadow: 0 12px 32px #0006;
   }
   :global(.novel.lynx-vn .settings-tabs) { border-color: #3b414c; background: #090b0f; border-radius: 6px; }
