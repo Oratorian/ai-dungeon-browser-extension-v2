@@ -7,6 +7,35 @@ tables and no HTML, since Discord renders neither.
 Each version is a `## v<version>` heading. The release workflow matches on that exact form, so keep
 it, and keep the newest version at the top.
 
+## v3.2.3
+
+### 🔊 Unleash the Voices
+
+- AI Dungeon's narrator outside VN now has an **Unleash the Voices** button beside **Speech engine**
+  under **Settings > Voices & speech**, replacing the Konami shortcut.
+- A passphrase prompt includes a small puzzle pointing toward the community invitation. The unlock
+  is remembered in this browser, so you only need to solve it once.
+- After unlocking, use **Narration outside VN** to show or hide the reading controls. Exiting the
+  narrator keeps the unlock, and the heading button can reopen it without asking again.
+- Controls appear inside a played story outside VN. Entering VN stops outside narration; the controls
+  return after exiting VN if enabled. LynxCatAI keeps its existing narrator toggle without a password.
+
+### 🦊 Narration in the quick-access menu
+
+- Unlocking adds a **Story narration** shortcut to the fox's menu. Toggle the narrator on or off
+  without opening settings. Its active state is highlighted, and the unlock stays remembered.
+- Both ring and compact layouts make room for the extra shortcut. Before unlocking, the usual
+  four actions remain. Turning Quick Actions off still hides the whole quick-access menu.
+- Hover over or right-click the fox to open its shortcuts. On touch screens, hold the fox still
+  to open the menu. A normal click or tap opens the editor; dragging still moves the fox.
+
+### 📱 Smaller screens and keyboard fixes
+
+- The editor's top tabs fit narrow screens without shifting the settings sideways. The passphrase
+  dialog fits smaller screens and supports Enter, Escape, and keyboard focus.
+- Sets and Stamp menus stay within narrow windows and clear of the shortcuts that open them.
+- Space and Enter can operate the narration shortcut during VN without advancing the story page.
+
 ## v3.2.2
 
 ### 🎭 Move and resize VN portraits
