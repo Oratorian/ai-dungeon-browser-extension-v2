@@ -7,6 +7,33 @@ tables and no HTML, since Discord renders neither.
 Each version is a `## v<version>` heading. The release workflow matches on that exact form, so keep
 it, and keep the newest version at the top.
 
+## v3.2.1
+
+### 🖼️ VN portraits that fit the scene
+
+- Portraits automatically fit the available scene space, keeping their original proportions from
+  small laptop screens to 4K displays. Larger casts use smaller portraits with limited overlap.
+- Removed the four-character limit. Scenes can now show five or more present characters without
+  silently dropping anyone from the cast.
+- Portraits share a stable baseline and blend into the reading panel. Changing the text length or
+  using **Hide / Show** no longer resizes or moves them. Small portraits are raised above the
+  darkest part of the reading shade.
+- Picture switches ignore late image loads, keeping the previous picture from changing the
+  current portrait's proportions.
+
+### 📖 More room on laptop screens
+
+- Story text uses the available width on compact screens, including **1280 × 800** and
+  **1280 × 950**, so short passages do not create a tall reading panel that covers character faces.
+- Longer passages scroll inside the shorter panel on compact screens, leaving more of the
+  scene visible and keeping navigation usable.
+
+### 🔧 Dependency updates
+
+- Updated DOMPurify to **3.4.17**, Undici to **8.12.3**, Vite to **8.3.5**, and Vitest to **5.0.5**,
+  along with related dependencies.
+- Clean project installs now allow the protobufjs setup step.
+
 ## v3.2.0
 
 ### 🎭 Character picture switching
