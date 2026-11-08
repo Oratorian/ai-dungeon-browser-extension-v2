@@ -7,6 +7,35 @@ tables and no HTML, since Discord renders neither.
 Each version is a `## v<version>` heading. The release workflow matches on that exact form, so keep
 it, and keep the newest version at the top.
 
+## v3.2.2
+
+### 🎭 Move and resize VN portraits
+
+- Click **Arrange** in VN on AI Dungeon or LynxCatAI, then drag portraits freely left, right,
+  up, or down without snapping to fixed positions. Click **Done** to return to reading.
+- Pull the small **↕** handle in a portrait's upper-right corner up to enlarge it or down to
+  shrink it. The image keeps its proportions and stays anchored at the bottom while resizing.
+- Manual positions and sizes stay the same as other characters enter or leave. Portraits without
+  manual changes continue to use automatic fitting. Pictures stay within the scene's edges when
+  the window changes size.
+- The selected portrait comes forward while editing so overlapping pictures remain reachable.
+  Small resize and reset buttons stay separate, even on tiny portraits.
+
+### 💾 Saved layouts and quick resets
+
+- Changes preview while dragging and save when you release the mouse. **Escape** cancels the
+  current drag without saving it.
+- Positions and sizes are saved locally per adventure and card set, including across refreshes
+  and reopening VN.
+- Use **↺** on a portrait to restore its automatic position and size, or the reset button below
+  **Done** to reset the whole layout.
+
+### ⌨️ Keyboard controls and Auto
+
+- Focus a portrait and use the arrow keys to move it. Focus its resize handle and use Up / Down
+  to change its size. Hold **Shift** for larger steps.
+- **Auto** pauses while Arrange is open so the story does not advance while you edit the scene.
+
 ## v3.2.1
 
 ### 🖼️ VN portraits that fit the scene
