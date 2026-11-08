@@ -32,6 +32,69 @@ describe("compact quick actions", () => {
       }
     }
   });
+  it("keeps the original four-button corner coordinates unchanged", () => {
+    const input = { ...base, cx: 38.5, cy: 761.5, puckSize: 45 };
+    expect(compactLayout(input).slots.map(({ dx, dy }) => [dx, dy]))
+      .toEqual([[0, -88.5], [0, -46.5], [46.5, 0], [88.5, 0]]);
+  });
+  it.each([24, 45, 128])("adds a fifth usable action without moving the existing four at puck size %s", puckSize => {
+    const buttonSize = Math.min(56, Math.max(30, Math.round(puckSize * 0.8)));
+    const gap = Math.max(6, Math.round(buttonSize / 5));
+    for (const [vw, vh] of [[320, 640], [390, 844], [1920, 1080]]) {
+      for (const cx of [16 + puckSize / 2, vw! / 2, vw! - 16 - puckSize / 2]) {
+        for (const cy of [16 + puckSize / 2, vh! / 2, vh! - 16 - puckSize / 2]) {
+          const input = { ...base, vw: vw!, vh: vh!, cx, cy, buttonSize, gap, puckSize };
+          const original = compactLayout(input);
+          const layout = compactLayout({ ...input, count: 5 });
+          expect(layout.slots).toHaveLength(5);
+          expect(layout.slots.slice(0, 4)).toEqual(original.slots);
+          expect(allFit(input, layout)).toBe(true);
+          const near = (puckSize + buttonSize) / 2 + gap;
+          for (const [index, slot] of layout.slots.entries()) {
+            expect(Math.abs(slot.dx) >= near || Math.abs(slot.dy) >= near).toBe(true);
+            for (const other of layout.slots.slice(index + 1)) {
+              expect(Math.hypot(slot.dx - other.dx, slot.dy - other.dy)).toBeGreaterThanOrEqual(buttonSize + gap - 0.000001);
+            }
+          }
+          expect(layout.slots[4]!.dx).toBe(original.slots[0]!.dx);
+        }
+      }
+    }
+  });
+  it("uses the opposite vertical side if the inward leg cannot hold a third action", () => {
+    const input = { ...base, vw: 320, vh: 400, cx: 160, cy: 180, puckSize: 128, buttonSize: 56, gap: 11, count: 5 };
+    const layout = compactLayout(input);
+    expect(layout.slots.slice(0, 4)).toEqual(compactLayout({ ...input, count: 4 }).slots);
+    expect(layout.slots[4]!.dx).toBe(0);
+    expect(layout.slots[4]!.dy).toBeLessThan(0);
+    expect(allFit(input, layout)).toBe(true);
+  });
+  it("extends the horizontal leg when neither vertical side has enough room", () => {
+    const input = { ...base, vw: 640, vh: 200, cx: 550, cy: 100, puckSize: 45, count: 5 };
+    const layout = compactLayout(input);
+    const original = compactLayout({ ...input, count: 4 });
+    expect(layout.slots.slice(0, 4)).toEqual(original.slots);
+    expect(layout.slots[4]!.dy).toBe(0);
+    expect(layout.slots[4]!.dx).toBeLessThan(original.slots[3]!.dx);
+    expect(allFit(input, layout)).toBe(true);
+  });
+  it("finds a longer vertical leg rather than using a ring when a narrow viewport has one horizontal slot", () => {
+    const input = { ...base, vw: 120, vh: 640, cx: 28, cy: 612, puckSize: 24, buttonSize: 30, gap: 6, count: 5 };
+    const layout = compactLayout(input);
+    expect(layout.slots).toHaveLength(5);
+    expect(allFit(input, layout)).toBe(true);
+    expect(layout.slots.filter(slot => slot.dx === 3)).toHaveLength(4);
+    for (const [index, slot] of layout.slots.entries()) {
+      expect(Math.abs(slot.dx) >= 33 || Math.abs(slot.dy) >= 33).toBe(true);
+      for (const other of layout.slots.slice(index + 1)) {
+        expect(Math.hypot(slot.dx - other.dx, slot.dy - other.dy)).toBeGreaterThanOrEqual(36);
+      }
+    }
+  });
+  it("falls back to the ring when no five compact axis slots fit", () => {
+    const input = { ...base, vw: 120, vh: 120, cx: 60, cy: 60, puckSize: 45, count: 5 };
+    expect(compactLayout(input)).toEqual(ringLayout(input));
+  });
 });
 
 /** Every button inside the viewport, with the margin. */

@@ -70,10 +70,10 @@ export type RingLayout = {
   slots: RingSlot[];
 };
 
-/** Two vertical and two horizontal actions form an inward-facing L at a corner. */
+/** Axis-aligned actions form an inward-facing L, with an optional fifth control. */
 export function compactLayout(input: RingLayoutInput & { puckSize: number }): RingLayout {
   const { cx, cy, buttonSize, gap, margin, vw, vh, count, puckSize } = input;
-  if (count !== 4) return ringLayout(input);
+  if (count !== 4 && count !== 5) return ringLayout(input);
   const near = puckSize / 2 + gap + buttonSize / 2;
   const far = near + buttonSize + gap;
   function axis(center: number, length: number) {
@@ -84,13 +84,63 @@ export function compactLayout(input: RingLayoutInput & { puckSize: number }): Ri
   }
   const [xNear, xFar] = axis(cx, vw);
   const [yNear, yFar] = axis(cy, vh);
-  const slots = [[0, yFar!], [0, yNear!], [xNear!, 0], [xFar!, 0]].map(([dx = 0, dy = 0]) => {
+  const slotAt = ([dx = 0, dy = 0]: number[]): RingSlot => {
     // At minimum puck size the action circles are slightly larger than the fox.
     dx = Math.max(margin + buttonSize / 2, Math.min(vw - margin - buttonSize / 2, cx + dx)) - cx;
     dy = Math.max(margin + buttonSize / 2, Math.min(vh - margin - buttonSize / 2, cy + dy)) - cy;
     return { dx, dy, angle: (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360 };
-  });
-  return { radius: Math.max(...slots.map(slot => Math.hypot(slot.dx, slot.dy))), slots };
+  };
+  const slots = [[0, yFar!], [0, yNear!], [xNear!, 0], [xFar!, 0]].map(slotAt);
+  const result = (placed: RingSlot[]): RingLayout => ({ radius: Math.max(...placed.map(slot => Math.hypot(slot.dx, slot.dy))), slots: placed });
+  if (count === 4) return result(slots);
+
+  const spacing = buttonSize + gap;
+  const usable = (slot: RingSlot, occupied: RingSlot[]) => {
+    const x = cx + slot.dx, y = cy + slot.dy, half = buttonSize / 2;
+    return x - half >= margin && x + half <= vw - margin && y - half >= margin && y + half <= vh - margin
+      && (Math.abs(slot.dx) >= near - 0.000001 || Math.abs(slot.dy) >= near - 0.000001)
+      && occupied.every(other => Math.hypot(slot.dx - other.dx, slot.dy - other.dy) >= spacing - 0.000001);
+  };
+  function axisCandidates(vertical: boolean) {
+    const sign = (vertical ? cy > vh / 2 : cx > vw / 2) ? -1 : 1;
+    // Extend the inward leg first, then use the opposite side when it is full.
+    const offsets = [near + 2 * spacing, -near, -far, -near - 2 * spacing,
+      near + 3 * spacing, -near - 3 * spacing, near + 4 * spacing, -near - 4 * spacing];
+    return offsets.map(offset => slotAt(vertical ? [0, sign * offset] : [sign * offset, 0]));
+  }
+  const vertical = [...slots.slice(0, 2), ...axisCandidates(true)];
+  const horizontal = [...slots.slice(2), ...axisCandidates(false)];
+  const candidates = [...vertical.slice(2), ...horizontal.slice(2), ...slots];
+  const append = (placed: RingSlot[]) => {
+    if (!placed.every((slot, index) => usable(slot, placed.slice(0, index)))) return undefined;
+    const extra = candidates.find(slot => usable(slot, placed));
+    return extra ? [...placed, extra] : undefined;
+  };
+  const original = append(slots);
+  if (original) return result(original);
+
+  // Try other axis combinations before abandoning the compact shape. Prefer
+  // three vertical/two horizontal, but use longer legs in cramped viewports.
+  function alternate(pattern: boolean[], position = 0, placed: RingSlot[] = [], verticalStart = 0, horizontalStart = 0): RingSlot[] | undefined {
+    if (position === pattern.length) return placed;
+    const isVertical = pattern[position];
+    const pool = isVertical ? vertical : horizontal;
+    const start = isVertical ? verticalStart : horizontalStart;
+    for (let index = start; index < pool.length; index++) {
+      const slot = pool[index]!;
+      if (!usable(slot, placed)) continue;
+      const found = alternate(pattern, position + 1, [...placed, slot], isVertical ? index + 1 : verticalStart,
+        isVertical ? horizontalStart : index + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  for (const pattern of [[true, true, false, false, true], [true, true, false, false, false],
+    [true, true, false, true, true], [true, false, false, false, false]]) {
+    const alternative = alternate(pattern);
+    if (alternative) return result(alternative);
+  }
+  return ringLayout(input);
 }
 
 type Arc = { full: true } | { full: false; start: number; span: number };
