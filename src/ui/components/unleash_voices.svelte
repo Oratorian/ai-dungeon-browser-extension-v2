@@ -55,7 +55,7 @@
     <Dialog.Overlay class="narration-unlock-overlay" />
     <Dialog.Content class="narration-unlock-dialog bg-theme-neutral-100 text-theme-neutral-900"
       onOpenAutoFocus={event => { event.preventDefault(); void tick().then(() => input?.focus()); }}
-      onCloseAutoFocus={event => { event.preventDefault(); if (trigger?.isConnected) trigger.focus({ preventScroll: true }); }}>
+      onCloseAutoFocus={event => { event.preventDefault(); if (extensionState.isEditorOpen && trigger?.isConnected) trigger.focus({ preventScroll: true }); }}>
       <Dialog.Title class="text-xl font-bold">Unleash the Voices</Dialog.Title>
       <Dialog.Description class="unlock-hint text-theme-neutral-800">
         Beyond the dungeon, the fox gathers kindred voices in Mahesvara's Toolshed on Discord.
