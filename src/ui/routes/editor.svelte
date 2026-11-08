@@ -20,7 +20,7 @@
   import StoryCardAutocomplete from "@/ui/components/story_card_autocomplete.svelte";
   import VisualNovel from "@/ui/components/visual_novel.svelte";
   import StoryPortraitTracking from "@/ui/components/story_portrait_tracking.svelte";
-  import SecretNarration from "@/ui/components/secret_narration.svelte";
+  import StoryNarration from "@/ui/components/story_narration.svelte";
   import GitHubUpdateDialog from "@/ui/components/github_update_dialog.svelte";
   import { versionInfo, checkForUpdate, RELEASES_URL, type VersionInfo } from "@/shared/version";
   import { fade, fly } from "svelte/transition";
@@ -53,7 +53,7 @@
 <StoryCardAutocomplete />
 <VisualNovel />
 <StoryPortraitTracking />
-<SecretNarration />
+<StoryNarration />
 {#if isLynxCat() && extensionState.focusCardId && !$settings.visualNovelMode && !extensionState.isEditorOpen}
   <aside class="fixed top-24 left-6 w-80 max-w-[85vw] z-1000" aria-label="Focused story card">
     <button class="bg-theme-neutral-200 rounded-lg px-3 py-2 mb-2" onclick={() => extensionState.focusCardId = null}>Close focus</button>

@@ -1,11 +1,10 @@
 <script lang="ts">
   import { storyOutput, continueSelector } from "@/services/story_dom";
   import { isLynxCat } from "@/services/site";
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { settings } from "@/storage";
   import { playedAdventureId } from "@/aid/adventure";
   import { extensionState } from "@/shared/state.svelte";
-  import { installKonamiCode } from "@/shared/konami";
   import { readNovelPassages } from "@/rendering/novel_dom";
   import { parseNovel } from "@/rendering/novel";
   import { createStoryAutoplay } from "@/rendering/story_autoplay";
@@ -17,12 +16,11 @@
   import TtsVoiceSettings from "./tts_voice_settings.svelte";
   import Slider from "./slider.svelte";
 
-  let notice = $state(false);
-  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  let unlocked = $state(false);
   const lynx = isLynxCat();
-  const available = $derived(lynx ? $settings.lynxStoryNarration && !!$playedAdventureId : unlocked);
+  const available = $derived(!!$playedAdventureId && (lynx ? $settings.lynxStoryNarration
+    : $settings.storyNarrationUnlocked === true && $settings.storyNarrationEnabled === true));
   let open = $state(false);
+  let narratorButton: HTMLButtonElement | undefined = $state();
   let reading = $state(false);
   let paused = $state(false);
   let autoplay = $state(true);
@@ -36,13 +34,16 @@
   const outside = $derived(!$settings.visualNovelMode);
   const ready = $derived($settings.novelTtsEnabled && $ttsState.phase === "ready");
 
-  onMount(() => lynx ? undefined : installKonamiCode(window, () => {
-    if (outside) { unlocked = true; open = true; }
-    notice = true;
-    clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => notice = false, 6000);
-  }));
-  onDestroy(() => clearTimeout(noticeTimer));
+  let handledOpenRequest = 0;
+  $effect(() => {
+    const requested = extensionState.storyNarrationRequest;
+    if (requested === handledOpenRequest || !outside || !available || extensionState.isEditorOpen) return;
+    handledOpenRequest = requested;
+    open = true;
+    void tick().then(() => {
+      if (outside && available && !extensionState.isEditorOpen) narratorButton?.focus({ preventScroll: true });
+    });
+  });
 
   function clearAudio() {
     player?.pause();
@@ -58,12 +59,12 @@
   }
   function exitNarrator() {
     stop();
-    unlocked = false; open = false; notice = false;
+    open = false;
     lines = []; index = 0;
-    clearTimeout(noticeTimer);
   }
   function dismissNarrator() {
     if (lynx) $settings.lynxStoryNarration = false;
+    else $settings.storyNarrationEnabled = false;
     exitNarrator();
   }
   $effect(() => { if (!outside || !available) untrack(exitNarrator); });
@@ -159,16 +160,12 @@
 
 <svelte:window onkeydowncapture={(event) => { if (event.key === "Escape") open = false; }} />
 
-{#if notice}
-  <div class="unlock-notice" role="status">{outside ? "Story narration unlocked! Look for the voice button at the bottom left." : "Exit VN, then enter the Konami code to unlock story narration."}</div>
-{/if}
-
 {#if available && outside && !extensionState.isEditorOpen}
-  <aside class="secret-narration">
+  <aside class="story-narration">
     {#if open}
-      <section id="secret-narration-settings" aria-label="Story narration settings" class="bg-theme-neutral-0 text-theme-neutral-900">
+      <section id="story-narration-settings" aria-label="Story narration settings" class="bg-theme-neutral-0 text-theme-neutral-900">
         <div class="panel-intro">
-        <header><strong>{lynx ? "Story narration" : "Story narration unlocked"}</strong><button aria-label="Close narration settings" onclick={() => open = false}>Close</button></header>
+        <header><strong>Story narration</strong><button aria-label="Close narration settings" onclick={() => open = false}>Close</button></header>
         <p>Read without entering VN. Autoplay reads new passages after the text settles. Voice is saved separately; other settings are shared with VN.</p>
         <button class="autoplay-toggle" role="switch" aria-checked={autoplay} onclick={() => { autoplay = !autoplay; if (!autoplay) stop(); }}><span>Autoplay new passages</span><span>{autoplay ? "On" : "Off"}</span></button>
         </div>
@@ -181,13 +178,13 @@
       </section>
     {/if}
     <div class="playback-controls">
-    <button class="narration-puck" aria-label="Story narration" title="Story narration" aria-expanded={open} aria-controls="secret-narration-settings" onclick={() => open = !open}>
+    <button class="narration-puck" bind:this={narratorButton} aria-label="Story narration" title="Story narration" aria-expanded={open} aria-controls="story-narration-settings" onclick={() => open = !open}>
       <span class="font-symbol" aria-hidden="true">record_voice_over</span>
     </button>
     <button disabled={!reading && !ready} aria-label={paused || !reading ? "Play narration" : "Pause narration"} onclick={() => reading ? togglePause() : readLatest()}>{paused || !reading ? "Play" : "Pause"}</button>
     <button disabled={!reading} aria-label="Stop narration" onclick={stop}>Stop</button>
     <button aria-label={lynx ? "Hide story narration" : "Exit story narration"}
-      title={lynx ? "Hide the narrator. Turn it back on in Settings > Voices & speech." : "Close the narrator. Enter the Konami code to reopen it."}
+      title="Hide the narrator. Turn it back on in Settings > Voices & speech."
       onclick={dismissNarrator}>{lynx ? "Hide" : "Exit"}</button>
     </div>
     {#if message}<div class="playback-status" role="status">{message}</div>{/if}
@@ -195,8 +192,7 @@
 {/if}
 
 <style>
-  .unlock-notice { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); z-index: 1100; max-width: calc(100vw - 32px); padding: 12px 20px; border: 1px solid #f8ae2c; border-radius: 12px; background: #202b34; color: #fff; font: 14px 'IBM Plex Sans', sans-serif; pointer-events: none; }
-  .secret-narration { position: fixed; left: 16px; bottom: 16px; z-index: 950; width: min(288px, calc(100vw - 32px)); font: 14px/1.4 'IBM Plex Sans', sans-serif; }
+  .story-narration { position: fixed; left: 16px; bottom: 16px; z-index: 950; width: min(288px, calc(100vw - 32px)); font: 14px/1.4 'IBM Plex Sans', sans-serif; }
   .playback-controls { box-sizing: border-box; display: grid; grid-template-columns: 40px repeat(3, minmax(0, 1fr)); align-items: center; gap: 6px; padding: 6px; border: 1px solid #465761; border-radius: 14px; background: #202b34; color: #eee8de; box-shadow: 0 4px 16px #0004; }
   .playback-controls button { display: flex; align-items: center; justify-content: center; height: 40px; min-width: 0; padding: 0 8px; background: #283640; color: #eee8de; }
   .playback-controls button:hover:enabled { background: #354650; border-color: #a0b1bb; }

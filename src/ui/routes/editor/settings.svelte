@@ -16,6 +16,7 @@
   import ImageGenerationSettings from "@/ui/components/image_generation_settings.svelte";
   import TrinetraSettings from "@/ui/components/trinetra_settings.svelte";
   import TtsSettings from "@/ui/components/tts_settings.svelte";
+  import UnleashVoices from "@/ui/components/unleash_voices.svelte";
   import VnVoiceProfile from "@/ui/components/vn_voice_profile.svelte";
   import { narratorVoices } from "@/tts/voices";
   import { MENTION_CARD_TYPES, type MentionCardType } from "@/aid/mentions";
@@ -55,6 +56,8 @@
       : [...selected, type];
   }
 </script>
+
+{#snippet narrationUnlock()}<UnleashVoices />{/snippet}
 
 <div class="settings-workspace">
   <aside class="settings-sidebar bg-theme-neutral-100">
@@ -201,7 +204,12 @@
     </Field>
   </SettingsCard>
 {/if}
-<SettingsCard icon="record_voice_over" label="Speech engine" description="">
+<SettingsCard icon="record_voice_over" label="Speech engine" description="" headerAction={lynx ? undefined : narrationUnlock}>
+    {#if !lynx && $settings.storyNarrationUnlocked === true}
+      <Field label="Narration outside VN" info="Show the reading controls at the bottom left while you're in a story. Hide them here or on the narrator itself, and turn them back on whenever you like.">
+        <Switch ariaLabel="Narration outside VN" bind:checked={$settings.storyNarrationEnabled} />
+      </Field>
+    {/if}
     <p class="text-sm text-theme-neutral-800">Turn on TTS to read your story aloud in English. Click Initialize TTS to get the voices ready. The first setup downloads about 380 MB; later visits reuse those files. Your story is not sent to an online voice service.</p>
     <TtsSettings grid />
   </SettingsCard>

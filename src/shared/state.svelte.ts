@@ -9,6 +9,8 @@ export const extensionState = $state({
   floatingButtonHidden: false,
   // Temporary return to the native story, without disabling VN instructions.
   novelMinimized: false,
+  // Explicitly reopen the normal-story narrator from the main settings.
+  storyNarrationRequest: 0,
   editorTab: Tab.Adventure,
   focusCardId: null as string | null,
   // Held here rather than inside the Settings component, which unmounts whenever you switch tabs and

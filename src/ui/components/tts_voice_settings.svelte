@@ -10,7 +10,7 @@
 
 <fieldset class="voice-options" disabled={!$settings.novelTtsEnabled} inert={!$settings.novelTtsEnabled} aria-label="TTS voice settings">
   <div class="voice-option" title="Choose the voice that reads the story aloud.">
-    <span>{hiddenNarrator ? "Secret voice collection" : "Narration"}</span>
+    <span>{hiddenNarrator ? "Story narrator voice" : "Narration"}</span>
     <Select ariaLabel="Narrator voice" allowDeselect={false} portal={false}
       bind:value={() => voice, value => { if (hiddenNarrator) $settings.secretTtsVoice = narratorVoice(value); else $settings.novelTtsVoice = value === "F5" ? "F5" : "M5"; }}
       items={hiddenNarrator ? narratorVoices : [{ value: "M5", label: "Male" }, { value: "F5", label: "Female" }]} />
