@@ -85,7 +85,9 @@
 
       <Field
         label="Quick Actions"
-        info="Hovering the button brings up four actions: <b>Sets</b>, <b>Stamp</b>, <b>Visual Novel Mode</b>, and <b>Hide until refresh</b>. Click the fox itself to open the editor.<br><em>Off: the button only opens the editor where you last left it.</em>"
+        info={"Hover over the fox, right-click it, or hold it on a touch screen to show <b>Sets</b>, <b>Stamp</b>, <b>Visual Novel Mode</b>, and <b>Hide until refresh</b>. A normal click opens the editor."
+          + (!lynx && $settings.storyNarrationUnlocked === true ? " Your unlocked <b>Story narration</b> shortcut turns the narrator on or off." : "")
+          + "<br><em>Off: the button only opens the editor where you last left it.</em>"}
       >
         <Switch bind:checked={$settings.floatingButtonQuickActions} />
       </Field>
@@ -206,7 +208,7 @@
 {/if}
 <SettingsCard icon="record_voice_over" label="Speech engine" description="" headerAction={lynx ? undefined : narrationUnlock}>
     {#if !lynx && $settings.storyNarrationUnlocked === true}
-      <Field label="Narration outside VN" info="Show the reading controls at the bottom left while you're in a story. Hide them here or on the narrator itself, and turn them back on whenever you like.">
+      <Field label="Narration outside VN" info="Show the reading controls at the bottom left while you're in a story. Use the fox's Story narration shortcut to turn them on or off, or change this setting.">
         <Switch ariaLabel="Narration outside VN" bind:checked={$settings.storyNarrationEnabled} />
       </Field>
     {/if}

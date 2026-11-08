@@ -758,7 +758,7 @@
     const target = origin instanceof Element ? origin : null;
     // Keep Space usable after clicking reader controls, without stealing it from
     // the composer, retry instructions, or location picker.
-    if (event.key === " " && !portraitMenu && !target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="option"], .location-control, .vn-settings-control, .page-jump, .stage-caption, .arrange-toggle')) {
+    if (event.key === " " && !portraitMenu && !target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="option"], .location-control, .vn-settings-control, .page-jump, .stage-caption, .arrange-toggle, .floating-quick-menu')) {
       event.preventDefault();
       if (!event.repeat) navigate(index + 1);
       return;

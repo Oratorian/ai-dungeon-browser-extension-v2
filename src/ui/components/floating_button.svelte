@@ -1,6 +1,8 @@
 <script lang="ts">
   /* Storage */
   import { settings } from "@/storage";
+  import { isLynxCat } from "@/services/site";
+  import { onDestroy } from "svelte";
 
   /* Other */
   import { extensionState } from "@/shared/state.svelte";
@@ -15,12 +17,13 @@
   // stopped fighting them for that row. This one lives in our own shadow root, so nothing of AID's
   // can restyle or re-render it away, and the user can park it wherever it isn't in the way.
   //
-  // Hovering it (or tabbing onto it) brings up a ring of quick actions around it. Three of them open a
+  // Hovering it (or tabbing onto it) brings up a ring of quick actions around it. Sets and Stamp open a
   // second level in place: Sets switches, creates or imports a card set, Stamp binds the set to the
   // story being played. Both are things people do every time they start or duplicate an adventure,
   // and the editor was a detour for them. Hide dismisses the menu until refresh; Visual Novel Mode
   // opens the reader immediately. A plain click
   // on the puck still opens the editor where it was last left.
+  // Unleashing the voices adds a persistent shortcut to toggle normal-story narration.
   //
   // The second level opens on hover, like the ring, and a click pins it so it survives the pointer
   // wandering off; a click outside or Escape unpins. The ring buttons sit wherever they fit around
@@ -31,16 +34,20 @@
   const DRAG_THRESHOLD = 4; // px of travel before a press counts as a drag instead of a click
   const CLOSE_GRACE = 250; // ms the ring survives the pointer crossing a gap between its parts
 
-  type ActionId = "sets" | "stamp" | "novel" | "hide";
+  type ActionId = "sets" | "stamp" | "novel" | "hide" | "narration";
   type QuickAction = { id: ActionId; icon: string; label: string; panel: boolean };
 
   // Clockwise order around the ring, always this sequence however much of the ring fits.
-  const actions: QuickAction[] = [
+  const baseActions: QuickAction[] = [
     { id: "sets", icon: "swap_horiz", label: "Sets", panel: true },
     { id: "stamp", icon: "approval", label: "Stamp", panel: true },
     { id: "novel", icon: "theater_comedy", label: "Visual Novel Mode", panel: false },
     { id: "hide", icon: "visibility_off", label: "Hide until refresh", panel: false },
   ];
+  const lynx = isLynxCat();
+  const actions = $derived<QuickAction[]>(!lynx && $settings.storyNarrationUnlocked === true
+    ? [...baseActions, { id: "narration", icon: "record_voice_over", label: "Story narration", panel: false }]
+    : baseActions);
 
   // Tracked so the puck re-clamps itself into view when the window is resized.
   let vw = $state(window.innerWidth);
@@ -64,6 +71,7 @@
   let press: { pointerX: number; pointerY: number; originX: number; originY: number } | null = null;
   // Set when a press turned into a drag, so the click that follows it doesn't also open the editor.
   let suppressClick = false;
+  let touchHoldTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Pointer over any part of the group, and keyboard focus inside it. Either shows the ring.
   let hovered = $state(false);
@@ -123,7 +131,11 @@
   // from the puck's bottom edge when it is on the lower half.
   const panelLeft = $derived(pos.x + SIZE / 2 > vw / 2);
   const panelUp = $derived(pos.y + SIZE / 2 > vh / 2);
-  const panelOffset = $derived(Math.round(SIZE / 2 + reach + 8));
+  const panelReach = $derived($settings.floatingButtonCompactLayout
+    ? Math.max(SIZE / 2, ...layout.slots.map(slot => (panelLeft ? -slot.dx : slot.dx) + ringSize / 2)) : reach);
+  const panelOffset = $derived(Math.round(SIZE / 2 + panelReach + 8));
+  const panelWidth = $derived(Math.min(288, Math.max(0, vw - MARGIN * 2)));
+  const panelX = $derived(clamp(panelLeft ? pos.x + SIZE - panelOffset - panelWidth : pos.x + panelOffset, vw - MARGIN - panelWidth));
 
   const panelAction = $derived(panel ? actions.find((a) => a.id === panel) : undefined);
 
@@ -143,6 +155,7 @@
 
   function closeAll() {
     cancelClose();
+    cancelTouchHold();
     hovered = false;
     focused = false;
     panel = null;
@@ -172,6 +185,11 @@
   }
 
   function onActionClick(action: QuickAction) {
+    if (action.id === "narration") {
+      $settings.storyNarrationEnabled = $settings.storyNarrationEnabled !== true;
+      closeAll();
+      return;
+    }
     if (action.id === "novel") {
       $settings.visualNovelMode = true;
       extensionState.novelMinimized = false;
@@ -199,6 +217,10 @@
     // Reset here rather than only in the click handler: a drag doesn't always produce a click, and
     // a stale flag would swallow the next genuine one.
     suppressClick = false;
+    cancelTouchHold();
+    if (e.pointerType === "touch" && $settings.floatingButtonQuickActions) {
+      touchHoldTimer = setTimeout(openTouchMenu, 550);
+    }
   }
 
   function onPointerMove(e: PointerEvent) {
@@ -207,10 +229,12 @@
     const dy = e.clientY - press.pointerY;
     // Ignore the jitter of an ordinary click so it still opens the editor.
     if (!drag && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    cancelTouchHold();
     drag = { x: clamp(press.originX + dx, bounds.maxX), y: clamp(press.originY + dy, bounds.maxY) };
   }
 
   function onPointerUp(e: PointerEvent) {
+    cancelTouchHold();
     if (!press) return;
     const el = e.currentTarget as HTMLElement;
     if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
@@ -224,6 +248,20 @@
     press = null;
     drag = null;
   }
+
+  function cancelTouchHold() {
+    clearTimeout(touchHoldTimer); touchHoldTimer = undefined;
+  }
+  function openTouchMenu() {
+    cancelTouchHold(); cancelClose();
+    press = null; drag = null; suppressClick = true;
+    hovered = true; panel = null; pinned = true;
+  }
+  function onContextMenu(event: MouseEvent) {
+    if (!$settings.floatingButtonQuickActions) return;
+    event.preventDefault(); openTouchMenu();
+  }
+  onDestroy(() => { cancelTouchHold(); cancelClose(); });
 
   // Opening lives on click, not pointerup, so keyboard activation (Enter/Space on the focused
   // button) works too; a drag suppresses the click it generates.
@@ -278,7 +316,7 @@
     onfocusin={() => (focused = true)}
     onfocusout={onFocusOut}
     style="left: {pos.x}px; top: {pos.y}px; width: {SIZE}px; height: {SIZE}px;"
-    class="fixed z-999"
+    class="floating-quick-menu fixed z-999"
   >
     {#if ringOpen}
       <!-- Invisible disc under the ring, so the pointer crossing from the puck to a button never
@@ -296,13 +334,15 @@
           onpointerenter={() => onActionEnter(action)}
           onclick={() => onActionClick(action)}
           aria-label={action.label}
+          aria-pressed={action.id === "narration" ? $settings.storyNarrationEnabled === true : undefined}
           aria-expanded={action.panel ? panel === action.id : undefined}
-          title={action.id === "novel" ? `Visual Novel Mode: ${$settings.visualNovelMode ? "On" : "Off"}` : action.label}
+          title={action.id === "novel" ? `Visual Novel Mode: ${$settings.visualNovelMode ? "On" : "Off"}`
+            : action.id === "narration" ? `${$settings.storyNarrationEnabled === true ? "Disable" : "Enable"} story narration.${$settings.visualNovelMode ? " Controls appear after Exit VN." : ""}` : action.label}
           style="width: {ringSize}px; height: {ringSize}px; font-size: {Math.round(ringSize * 0.55)}px;
                  left: {SIZE / 2 + slot.dx - ringSize / 2}px; top: {SIZE / 2 + slot.dy - ringSize / 2}px;"
           class="absolute flex items-center justify-center rounded-full select-none shadow-md backdrop-blur-sm
                  bg-theme-neutral-200/95 ring-1 transition-colors
-                 {panel === action.id || (action.id === "novel" && $settings.visualNovelMode)
+                 {panel === action.id || (action.id === "novel" && $settings.visualNovelMode) || (action.id === "narration" && $settings.storyNarrationEnabled === true)
             ? 'text-pretty-theme ring-pretty-theme'
             : 'text-theme-neutral-800 ring-pretty-theme/40 hover:text-pretty-theme hover:ring-pretty-theme'}"
         >
@@ -313,7 +353,7 @@
       {#if panel && panelAction}
         <div
           transition:fade={{ duration: 120 }}
-          style="{panelLeft ? 'right' : 'left'}: {panelOffset}px; {panelUp ? 'bottom' : 'top'}: 0;"
+          style="left: {panelX - pos.x}px; {panelUp ? 'bottom' : 'top'}: 0;"
           class="absolute w-72 max-w-[calc(100vw-2rem)] p-2 rounded-xl bg-theme-neutral-200 ring-1 ring-theme-neutral-400 shadow-2xl text-theme-neutral-900"
         >
           <div class="flex items-center justify-between px-2 pb-1.5">
@@ -338,9 +378,12 @@
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
       onpointercancel={onPointerUp}
+      oncontextmenu={onContextMenu}
       onclick={onClick}
       aria-label="Open the Dungeon Extension editor (drag to move)"
-      title="Dungeon Extension , click to open, drag to move"
+      title={$settings.floatingButtonQuickActions
+        ? "Dungeon Extension: click to open, drag to move. Right-click or hold on touch for shortcuts."
+        : "Dungeon Extension: click to open, drag to move."}
       style="cursor: {drag ? 'grabbing' : 'grab'}; border-radius: {Math.max(4, Math.round(SIZE / 4))}px;"
       class="relative block size-full overflow-hidden touch-none select-none shadow-lg
              {ringOpen ? 'opacity-100' : 'opacity-80'} hover:opacity-100 transition-opacity
