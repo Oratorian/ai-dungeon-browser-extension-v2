@@ -135,7 +135,15 @@
     ? Math.max(SIZE / 2, ...layout.slots.map(slot => (panelLeft ? -slot.dx : slot.dx) + ringSize / 2)) : reach);
   const panelOffset = $derived(Math.round(SIZE / 2 + panelReach + 8));
   const panelWidth = $derived(Math.min(288, Math.max(0, vw - MARGIN * 2)));
-  const panelX = $derived(clamp(panelLeft ? pos.x + SIZE - panelOffset - panelWidth : pos.x + panelOffset, vw - MARGIN - panelWidth));
+  const preferredPanelX = $derived(panelLeft ? pos.x + SIZE - panelOffset - panelWidth : pos.x + panelOffset);
+  const panelX = $derived(clamp(preferredPanelX, vw - MARGIN - panelWidth));
+  // When a narrow viewport cannot fit a side panel, move it beyond the whole
+  // ring vertically so it cannot cover the shortcut that opened it.
+  const verticalPanel = $derived(preferredPanelX < MARGIN || preferredPanelX + panelWidth > vw - MARGIN);
+  const verticalReach = $derived(Math.max(SIZE / 2, ...layout.slots.map(slot => (panelUp ? -slot.dy : slot.dy) + ringSize / 2)));
+  const panelVerticalOffset = $derived(verticalPanel ? Math.round(SIZE / 2 + verticalReach + 8) : 0);
+  const panelMaxHeight = $derived(Math.max(0, panelUp
+    ? pos.y + SIZE - panelVerticalOffset - MARGIN : vh - pos.y - panelVerticalOffset - MARGIN));
 
   const panelAction = $derived(panel ? actions.find((a) => a.id === panel) : undefined);
 
@@ -353,8 +361,8 @@
       {#if panel && panelAction}
         <div
           transition:fade={{ duration: 120 }}
-          style="left: {panelX - pos.x}px; {panelUp ? 'bottom' : 'top'}: 0;"
-          class="absolute w-72 max-w-[calc(100vw-2rem)] p-2 rounded-xl bg-theme-neutral-200 ring-1 ring-theme-neutral-400 shadow-2xl text-theme-neutral-900"
+          style="left: {panelX - pos.x}px; {panelUp ? 'bottom' : 'top'}: {panelVerticalOffset}px; max-height: {panelMaxHeight}px;"
+          class="absolute w-72 max-w-[calc(100vw-2rem)] overflow-auto p-2 rounded-xl bg-theme-neutral-200 ring-1 ring-theme-neutral-400 shadow-2xl text-theme-neutral-900"
         >
           <div class="flex items-center justify-between px-2 pb-1.5">
             <span class="text-xs font-bold uppercase tracking-wide text-theme-neutral-700">{panelAction.label}</span>
